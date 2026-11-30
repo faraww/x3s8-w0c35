@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Finanzen – Testumgebung</title>
+<style>
+  html, body { margin: 0; height: 100%; font-family: Roboto, system-ui, -apple-system, "Segoe UI", sans-serif; }
+  :root {
+    --primary-color: #03a9f4; --primary-background-color: #fafafa; --card-background-color: #fff;
+    --primary-text-color: #212121; --secondary-text-color: #727272; --divider-color: rgba(0,0,0,.12);
+    --error-color: #db4437; --success-color: #43a047; --warning-color: #c77700;
+    --app-header-background-color: #03a9f4; --app-header-text-color: #fff; --text-primary-color: #fff;
+  }
+  :root.dark {
+    --primary-background-color: #111111; --card-background-color: #1c1c1c; --primary-text-color: #e1e1e1;
+    --secondary-text-color: #9b9b9b; --divider-color: rgba(225,225,225,.12);
+    --app-header-background-color: #101e24; --app-header-text-color: #e1e1e1;
+  }
+  #app { height: 100%; }
+  .kiosk-frame { padding: 0; height: 100%; }
+</style>
+</head>
+<body>
+<div id="app"></div>
+<script type="module">
+  const params = new URLSearchParams(location.search);
+  if (params.get("dark")) document.documentElement.classList.add("dark");
+  const user = params.get("user") || "trusted";
+
+  // Symbole: echte MDI-Pfade, falls der Server @mdi/js unter /mdi/ ausliefert
+  let mdi = null;
+  try { mdi = await import("/mdi/mdi.mjs"); } catch (_e) { mdi = null; }
+  class HaIcon extends HTMLElement {
+    static get observedAttributes() { return ["icon"]; }
+    connectedCallback() { this.render(); }
+    attributeChangedCallback() { this.render(); }
+    set icon(v) { this.setAttribute("icon", v); }
+    render() {
+      const name = (this.getAttribute("icon") || "").replace("mdi:", "");
+      const key = "mdi" + name.split("-").map((p) => p[0].toUpperCase() + p.slice(1)).join("");
+      const size = getComputedStyle(this).getPropertyValue("--mdc-icon-size") || "24px";
+      const path = mdi && mdi[key];
+      this.style.display = "inline-flex";
+      this.innerHTML = path
+        ? `<svg viewBox="0 0 24 24" width="${size}" height="${size}" style="fill:currentColor"><path d="${path}"/></svg>`
+        : `<span style="display:inline-block;width:${size};height:${size}"></span>`;
+    }
+  }
+  customElements.define("ha-icon", HaIcon);
+
+  const hass = {
+    async callWS(msg) {
+      const res = await fetch("/ws", { method: "POST", body: JSON.stringify({ msg, user }) });
+      const body = await res.json();
+      if (!body.ok) throw { code: body.code, message: body.message };
+      return body.result;
+    },
+  };
+
+  const { mountFinance } = await import("/custom_components/ha_finance/frontend/app.js");
+  window.__haf = mountFinance(document.getElementById("app"), {
+    hass,
+    kiosk: !!params.get("kiosk"),
+    narrow: window.innerWidth < 720,
+  });
+</script>
+</body>
+</html>

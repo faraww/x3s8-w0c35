@@ -1,0 +1,95 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Household finances",
+        "description": "Choose a 4-digit PIN. It unlocks the finance data on shared devices such as wall tablets.",
+        "data": {
+          "pin": "PIN",
+          "pin_repeat": "Repeat PIN"
+        }
+      }
+    },
+    "error": {
+      "pin_format": "The PIN must be exactly 4 digits.",
+      "pin_mismatch": "The PINs do not match."
+    },
+    "abort": {
+      "already_configured": "Household finances are already set up.",
+      "single_instance_allowed": "Household finances are already set up."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Household finances",
+        "description": "Users listed below see the finance panel without a PIN. In kiosk mode the PIN is always required.",
+        "data": {
+          "trusted_users": "Users without PIN",
+          "unlock_minutes": "Unlock duration in the sidebar panel",
+          "kiosk_lock_minutes": "Auto-lock in kiosk mode after inactivity",
+          "quick_entry_without_pin": "Allow quick expense entry in kiosk mode without PIN",
+          "sensors": "Provide amounts as sensors (readable by all users!)",
+          "new_pin": "New PIN (optional)",
+          "new_pin_repeat": "Repeat new PIN"
+        }
+      }
+    },
+    "error": {
+      "pin_format": "The PIN must be exactly 4 digits.",
+      "pin_mismatch": "The PINs do not match."
+    }
+  },
+  "entity": {
+    "sensor": {
+      "ausgaben_monat": {
+        "name": "Expenses this month"
+      },
+      "ausgaben_jahr_erwartet": {
+        "name": "Expenses this year (expected)"
+      },
+      "ausgaben_jahr_bisher": {
+        "name": "Expenses this year (so far)"
+      },
+      "fixkosten_monat": {
+        "name": "Fixed costs per month"
+      }
+    }
+  },
+  "services": {
+    "ausgabe_erfassen": {
+      "name": "Record expense",
+      "description": "Records a single expense in the household finances.",
+      "fields": {
+        "betrag": {
+          "name": "Amount",
+          "description": "Amount in euros."
+        },
+        "bereich": {
+          "name": "Area",
+          "description": "Name of the area, e.g. Auto."
+        },
+        "posten": {
+          "name": "Item",
+          "description": "Optional variable item (estimate) the expense counts towards."
+        },
+        "person": {
+          "name": "Person",
+          "description": "Optional person; empty means family."
+        },
+        "konto": {
+          "name": "Account",
+          "description": "Optional paying account."
+        },
+        "datum": {
+          "name": "Date",
+          "description": "Defaults to today."
+        },
+        "notiz": {
+          "name": "Note",
+          "description": "Optional note."
+        }
+      }
+    }
+  }
+}

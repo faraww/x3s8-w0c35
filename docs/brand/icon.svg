@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <!-- Haushaltsfinanzen: Haus mit Jahres-Balken und Euro-Münze -->
+  <defs>
+    <linearGradient id="house" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#3d97f6"/>
+      <stop offset="1" stop-color="#1857b0"/>
+    </linearGradient>
+    <linearGradient id="coin" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#ffc83d"/>
+      <stop offset="1" stop-color="#ec8f00"/>
+    </linearGradient>
+    <!-- Lücke um die Münze, damit sie auf hellem und dunklem Grund frei steht -->
+    <mask id="gap">
+      <rect width="512" height="512" fill="#fff"/>
+      <circle cx="410" cy="410" r="122" fill="#000"/>
+    </mask>
+  </defs>
+  <g mask="url(#gap)">
+    <path d="M220 14 L428 196 L428 458 L12 458 L12 196 Z" fill="url(#house)"
+          stroke="url(#house)" stroke-width="24" stroke-linejoin="round"/>
+    <g fill="#ffffff">
+      <rect x="62" y="300" width="56" height="100" rx="12"/>
+      <rect x="146" y="238" width="56" height="162" rx="12"/>
+      <rect x="230" y="170" width="56" height="230" rx="12"/>
+    </g>
+  </g>
+  <circle cx="410" cy="410" r="102" fill="url(#coin)"/>
+  <circle cx="410" cy="410" r="80" fill="none" stroke="#ffffff" stroke-opacity="0.45" stroke-width="7"/>
+  <text x="410" y="412" text-anchor="middle" dominant-baseline="central"
+        font-family="DejaVu Sans, Liberation Sans, Arial, sans-serif" font-weight="700"
+        font-size="118" fill="#ffffff">€</text>
+</svg>

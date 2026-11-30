@@ -1,0 +1,35 @@
+ausgabe_erfassen:
+  fields:
+    betrag:
+      required: true
+      example: 42.5
+      selector:
+        number:
+          min: 0.01
+          max: 1000000
+          step: 0.01
+          unit_of_measurement: EUR
+          mode: box
+    bereich:
+      required: true
+      example: Auto
+      selector:
+        text:
+    posten:
+      example: Tanken (ca.)
+      selector:
+        text:
+    person:
+      example: Kind
+      selector:
+        text:
+    konto:
+      example: Gemeinschaftskonto
+      selector:
+        text:
+    datum:
+      selector:
+        date:
+    notiz:
+      selector:
+        text:
