@@ -106,41 +106,141 @@ def monthly_equivalent(item: dict, key: str) -> float:
     return amount_valid(item, key) * occurrences_per_year(item) / 12
 
 
+FORECAST_MONTHS = 6  # so viele abgeschlossene Monate mit Istwerten fließen ein
+FORECAST_PRIOR_WEIGHT = 2  # die Schätzung zählt wie 2 Monate
+
+
+def collect_actuals(data: dict) -> dict[int, dict[str, float]]:
+    """Ist je Ausgaben-Posten und Monat aus verknüpften Buchungen (alle Jahre)."""
+    item_by_id = {i["id"]: i for i in data.get("items", [])}
+    result: dict[int, dict[str, float]] = defaultdict(lambda: defaultdict(float))
+    for tx in data.get("transactions", []):
+        item = item_by_id.get(tx.get("item_id"))
+        if (
+            item is not None
+            and item.get("type", TYPE_EXPENSE) == TYPE_EXPENSE
+            and tx.get("type", TYPE_EXPENSE) == TYPE_EXPENSE
+        ):
+            result[item["id"]][tx["date"][:7]] += tx["amount"]
+    return {k: dict(v) for k, v in result.items()}
+
+
+def is_linked_actual(tx: dict, item_by_id: dict) -> bool:
+    item = item_by_id.get(tx.get("item_id"))
+    return (
+        item is not None
+        and item.get("type", TYPE_EXPENSE) == TYPE_EXPENSE
+        and tx.get("type", TYPE_EXPENSE) == TYPE_EXPENSE
+    )
+
+
+def forecast_item(item: dict, actual_months: dict[str, float], today: date) -> dict:
+    """Prognose eines variablen Postens für einen Monat.
+
+    Gewichteter Mittelwert aus den letzten abgeschlossenen Monaten mit Istwerten
+    und der Schätzung (zählt wie FORECAST_PRIOR_WEIGHT Monate). Ohne Istwerte
+    ist die Prognose gleich der Schätzung.
+    """
+    current = month_key(today.year, today.month)
+    keys = sorted(k for k in actual_months if k < current)[-FORECAST_MONTHS:]
+    values = [actual_months[k] for k in keys]
+    n = len(values)
+    # Schätzung, die ab dem nächsten Monat gilt (eine übernommene Prognose wirkt sofort)
+    nxt = month_key(today.year + today.month // 12, today.month % 12 + 1)
+    estimate = monthly_equivalent(item, nxt)
+    forecast = (sum(values) + FORECAST_PRIOR_WEIGHT * estimate) / (n + FORECAST_PRIOR_WEIGHT)
+    low = high = None
+    if n >= 3:
+        mean = sum(values) / n
+        std = (sum((v - mean) ** 2 for v in values) / n) ** 0.5
+        low, high = max(0.0, forecast - std), forecast + std
+    trend = None
+    if n >= 6:
+        recent, before = sum(values[-3:]) / 3, sum(values[-6:-3]) / 3
+        if before > 0:
+            change = (recent - before) / before
+            trend = "up" if change > 0.1 else "down" if change < -0.1 else "flat"
+    return {
+        "estimate": estimate,
+        "actual_avg": sum(values) / n if n else None,
+        "months": n,
+        "forecast": forecast,
+        "low": low,
+        "high": high,
+        "trend": trend,
+    }
+
+
+def period_months(item: dict, year: int, month: int) -> list[str]:
+    """Monate des Fälligkeitszeitraums, zu dem der Monat gehört (z. B. ganzes Jahr bei jährlich)."""
+    interval = item.get("interval", 1)
+    if interval in (0, 1):
+        return [month_key(year, month)]
+    start = (item.get("start_month") or 1) - 1
+    absolute = year * 12 + (month - 1)
+    first = ((absolute - start) // interval) * interval + start
+    return [month_key(a // 12, a % 12 + 1) for a in range(first, first + interval)]
+
+
 @dataclass
 class _Context:
     year: int
     today: date
     mode: str
-    actuals: dict[tuple[int, str], float]  # (item_id, 'YYYY-MM') -> Ist aus Buchungen
+    actuals: dict[int, dict[str, float]]  # item_id -> {'YYYY-MM': Ist aus Buchungen}
+    forecasts: dict[int, float]  # item_id -> Monatsprognose (variable Posten)
+
+
+def _plan_value(item: dict, month: int, ctx: _Context) -> tuple[float, str]:
+    key = month_key(ctx.year, month)
+    plan_due = due_value(item, ctx.year, month)
+    value = plan_due if ctx.mode == MODE_DUE else spread_value(item, ctx.year, month)
+    overrides = item.get("overrides") or {}
+    if key in overrides and item_active(item, key):
+        override = overrides[key]
+        value = override if ctx.mode == MODE_DUE else value + (override - plan_due)
+        return value, "override"
+    return value, "plan"
 
 
 def _item_value(item: dict, month: int, ctx: _Context) -> tuple[float, str]:
     """Return (value, source) of an item in a month.
 
-    source: 'plan', 'override' or 'actual'.
+    source: 'plan' (Tabelle/Schätzung), 'override', 'actual' (Ist), 'covered'
+    (Zeitraum schon durch eine Ist-Buchung abgedeckt) or 'forecast'.
+
+    Grundsatz: Wo es Istwerte gibt, zählen diese; sonst der Planwert.
     """
     key = month_key(ctx.year, month)
-    plan_due = due_value(item, ctx.year, month)
-    value = plan_due if ctx.mode == MODE_DUE else spread_value(item, ctx.year, month)
-    source = "plan"
+    current = month_key(ctx.today.year, ctx.today.month)
+    is_expense = item.get("type", TYPE_EXPENSE) == TYPE_EXPENSE
+    acts = ctx.actuals.get(item["id"], {}) if is_expense else {}
+    actual = acts.get(key)
 
-    overrides = item.get("overrides") or {}
-    if key in overrides and item_active(item, key):
-        override = overrides[key]
-        value = override if ctx.mode == MODE_DUE else value + (override - plan_due)
-        source = "override"
-
-    if item.get("kind") == KIND_VARIABLE and item.get("type") == TYPE_EXPENSE:
-        actual = ctx.actuals.get((item["id"], key))
+    if is_expense and item.get("kind") == KIND_VARIABLE:
+        # variable Posten: Monat für Monat
+        forecast = ctx.forecasts.get(item["id"])
         if actual is not None:
-            current = month_key(ctx.today.year, ctx.today.month)
             if key < current:
-                value = actual
-            else:
-                # laufender oder künftiger Monat: mindestens die Schätzung
-                value = max(actual, value)
-            source = "actual"
-    return value, source
+                return actual, "actual"
+            # laufender oder künftiger Monat: mindestens die Prognose
+            if item_active(item, key) and forecast is not None:
+                return max(actual, forecast), "actual"
+            return actual, "actual"
+        overrides = item.get("overrides") or {}
+        if key >= current and forecast is not None and key not in overrides:
+            return (forecast if item_active(item, key) else 0.0), "forecast"
+        return _plan_value(item, month, ctx)
+
+    if acts:
+        # fixe Posten: eine Ist-Buchung deckt den ganzen Fälligkeitszeitraum ab
+        period = period_months(item, ctx.year, month)
+        in_period = [acts[k] for k in period if k in acts]
+        if in_period:
+            if ctx.mode == MODE_DUE:
+                return (actual, "actual") if actual is not None else (0.0, "covered")
+            return sum(in_period) / len(period), "actual"
+    return _plan_value(item, month, ctx)
 
 
 def _matches_person(person_id: Any, person: Any) -> bool:
@@ -172,24 +272,19 @@ def _year_values(
     transactions = data.get("transactions", [])
     item_by_id = {i["id"]: i for i in items}
 
-    actuals: dict[tuple[int, str], float] = defaultdict(float)
     singles: list[dict] = []
     for tx in transactions:
         y, m = _parse_month(tx["date"])
-        if y != year:
-            continue
-        linked = item_by_id.get(tx.get("item_id"))
-        if (
-            linked is not None
-            and linked.get("kind") == KIND_VARIABLE
-            and linked.get("type") == TYPE_EXPENSE
-            and tx.get("type", TYPE_EXPENSE) == TYPE_EXPENSE
-        ):
-            actuals[(linked["id"], month_key(y, m))] += tx["amount"]
-        else:
+        if y == year and not is_linked_actual(tx, item_by_id):
             singles.append({**tx, "_month": m})
 
-    ctx = _Context(year=year, today=today, mode=mode, actuals=dict(actuals))
+    actuals = collect_actuals(data)
+    forecasts = {
+        item["id"]: forecast_item(item, actuals.get(item["id"], {}), today)["forecast"]
+        for item in items
+        if item.get("kind") == KIND_VARIABLE and item.get("type", TYPE_EXPENSE) == TYPE_EXPENSE
+    }
+    ctx = _Context(year=year, today=today, mode=mode, actuals=actuals, forecasts=forecasts)
 
     expense_items: dict[int, dict] = {}
     income_items: dict[int, dict] = {}
@@ -456,6 +551,7 @@ def summary(data: dict, today: date | None = None) -> dict:
         for item in cat["items"]:
             if item["kind"] == KIND_FIXED:
                 fixed_month += item["months"][idx]
+    nxt = forecast(data, today, months=1, mode=MODE_DUE)["months"][0]
     return {
         "month_due": due["totals"]["months"][idx],
         "month_spread": spread["totals"]["months"][idx],
@@ -463,6 +559,112 @@ def summary(data: dict, today: date | None = None) -> dict:
         "year_so_far": due["totals"]["expenses_so_far"],
         "fixed_month": fixed_month,
         "categories_year": {c["name"]: c["total"] for c in due["categories"] if c["total"]},
+        "next_month": nxt["total"],
+        "next_month_key": nxt["key"],
+        "next_month_variable": nxt["variable"],
+    }
+
+
+def forecast(
+    data: dict,
+    today: date | None = None,
+    months: int = 3,
+    mode: str = MODE_SPREAD,
+    person: Any = None,
+    account: Any = None,
+) -> dict:
+    """Prognose der nächsten Monate und je variablem Posten."""
+    today = today or date.today()
+    items = data.get("items", [])
+    item_by_id = {i["id"]: i for i in items}
+    actuals = collect_actuals(data)
+    current = month_key(today.year, today.month)
+
+    variable = [
+        i for i in items
+        if i.get("kind") == KIND_VARIABLE and i.get("type", TYPE_EXPENSE) == TYPE_EXPENSE
+    ]
+    details = {i["id"]: forecast_item(i, actuals.get(i["id"], {}), today) for i in variable}
+    ctx_by_year: dict[int, _Context] = {}
+
+    def ctx_for(year: int) -> _Context:
+        if year not in ctx_by_year:
+            ctx_by_year[year] = _Context(
+                year=year, today=today, mode=mode, actuals=actuals,
+                forecasts={k: v["forecast"] for k, v in details.items()},
+            )
+        return ctx_by_year[year]
+
+    # Einzelausgaben ohne Posten: Ø der letzten abgeschlossenen Monate
+    window = []
+    y, m = today.year, today.month
+    for _ in range(FORECAST_MONTHS):
+        m -= 1
+        if m == 0:
+            y, m = y - 1, 12
+        window.append(month_key(y, m))
+    singles_sum = 0.0
+    singles_seen = False
+    for tx in data.get("transactions", []):
+        if tx.get("type", TYPE_EXPENSE) != TYPE_EXPENSE or is_linked_actual(tx, item_by_id):
+            continue
+        if not (_matches_person(tx.get("person_id"), person) and _matches_account(tx.get("account_id"), account)):
+            continue
+        if tx["date"][:7] in window:
+            singles_sum += tx["amount"]
+            singles_seen = True
+    singles_avg = singles_sum / FORECAST_MONTHS if singles_seen else 0.0
+
+    month_rows = []
+    y, m = today.year, today.month
+    for _ in range(months):
+        m += 1
+        if m == 13:
+            y, m = y + 1, 1
+        ctx = ctx_for(y)
+        fixed = variable_sum = 0.0
+        for item in items:
+            if item.get("type", TYPE_EXPENSE) != TYPE_EXPENSE:
+                continue
+            if not (_matches_person(item.get("person_id"), person) and _matches_account(item.get("account_id"), account)):
+                continue
+            value, _source = _item_value(item, m, ctx)
+            if item.get("kind") == KIND_VARIABLE:
+                variable_sum += value
+            else:
+                fixed += value
+        month_rows.append({
+            "key": month_key(y, m),
+            "fixed": fixed,
+            "variable": variable_sum,
+            "singles": singles_avg,
+            "total": fixed + variable_sum + singles_avg,
+        })
+
+    rows = []
+    for item in variable:
+        if not item.get("active", True):
+            continue
+        if not (_matches_person(item.get("person_id"), person) and _matches_account(item.get("account_id"), account)):
+            continue
+        d = details[item["id"]]
+        occ = occurrences_per_year(item)
+        rows.append({
+            "id": item["id"],
+            "name": item.get("name", ""),
+            "category_id": item.get("category_id"),
+            "person_id": item.get("person_id"),
+            "interval": item.get("interval", 1),
+            **d,
+            # Betrag je Fälligkeit, wenn die Schätzung auf die Prognose gesetzt wird
+            "suggested_amount": round(d["forecast"] * 12 / occ) if occ else None,
+        })
+    rows.sort(key=lambda r: -r["forecast"])
+    return {
+        "months": month_rows,
+        "items": rows,
+        "singles_avg": singles_avg,
+        "with_data": sum(1 for r in rows if r["months"]),
     }
 
 

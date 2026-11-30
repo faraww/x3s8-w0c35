@@ -109,11 +109,14 @@ def test_transaction_linked_to_variable_item_takes_category(storage):
     assert row["id"] == tx and row["category_id"] == cat
 
 
-def test_fixed_item_cannot_get_actuals(storage):
-    cat, _, _, _ = _seed(storage)
+def test_actuals_only_for_expense_items(storage):
+    cat, _, acc, _ = _seed(storage)
     fixed = storage.save_item({"name": "Miete", "category_id": cat, "amount": 100000})
+    tx = storage.save_transaction({"date": "2026-02-01", "amount": 100, "item_id": fixed})
+    assert storage.transaction(tx)["item_id"] == fixed  # fixe Posten bekommen Istwerte (Kontodaten)
+    income = storage.save_item({"name": "Gehalt", "type": "income", "account_id": acc, "amount": 1})
     with pytest.raises(ValidationError):
-        storage.save_transaction({"date": "2026-02-01", "amount": 100, "item_id": fixed})
+        storage.save_transaction({"date": "2026-02-01", "amount": 100, "item_id": income, "category_id": cat})
 
 
 def test_export_import_roundtrip(storage):

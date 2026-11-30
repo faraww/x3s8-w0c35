@@ -65,7 +65,7 @@ export const YearTable = {
             <template v-if="open.has(c.id)">
               <tr v-for="it in c.items" :key="'i' + it.id" class="sub">
                 <td class="sticky">{{ it.name }} <span class="tag">{{ s.personName(it.person_id) }}</span></td>
-                <td v-for="(v, i) in it.months" :key="i" class="num" :class="{ future: i >= a.elapsed_months, override: it.sources[i] !== 'plan' }">{{ cell(v) }}</td>
+                <td v-for="(v, i) in it.months" :key="i" class="num" :class="{ future: i >= a.elapsed_months, override: it.sources[i] === 'override' || it.sources[i] === 'actual', forecast: it.sources[i] === 'forecast' }">{{ it.sources[i] === 'covered' ? '·' : cell(v) }}</td>
                 <td class="num">{{ euro0(it.total) }}</td>
                 <td class="num muted">{{ euro0(it.total / 12) }}</td>
               </tr>
@@ -88,6 +88,6 @@ export const YearTable = {
         </tfoot>
       </table>
     </div>
-    <p class="muted small">Kursiv: kommende Monate (erwartet). Hervorgehoben: abweichender Monatswert oder Ist aus erfassten Ausgaben.</p>
+    <p class="muted small">Kursiv: kommende Monate. Hervorgehoben: Istwert aus erfassten Ausgaben oder abweichender Monatswert. Unterstrichen: Prognose. „·“: Zeitraum schon durch eine Abbuchung bezahlt.</p>
   </section>`,
 };

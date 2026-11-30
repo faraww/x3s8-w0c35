@@ -16,6 +16,7 @@ export function createStore({ hass, kiosk }) {
     account: null,
     data: null,
     analysis: null,
+    forecast: null,
     loading: false,
     error: "",
     toast: null,
@@ -98,12 +99,20 @@ export function createStore({ hass, kiosk }) {
     });
   };
 
+  store.loadForecast = async () => {
+    store.forecast = await store.call("forecast", {
+      mode: store.mode,
+      person: store.person,
+      account: store.account,
+    });
+  };
+
   store.reload = async () => {
     if (!store.unlocked()) return;
     store.loading = true;
     store.error = "";
     try {
-      await Promise.all([store.loadData(), store.loadAnalysis()]);
+      await Promise.all([store.loadData(), store.loadAnalysis(), store.loadForecast()]);
       store.revision += 1;
     } catch (err) {
       store.error = errorText(err);

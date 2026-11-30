@@ -213,6 +213,17 @@ input[type=color] { padding: 2px; width: 40px; }
 .tx-row { display: flex; align-items: center; gap: 10px; padding: 8px 0; border-top: 1px solid var(--haf-divider); }
 .tx-main { flex: 1; min-width: 0; }
 
+/* Prognose */
+.fc-months { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px; margin-bottom: 12px; }
+.fc-month { padding: 10px 12px; border-radius: 10px; background: var(--haf-hover); }
+.fc-total { font-size: 22px; font-weight: 600; margin: 2px 0; }
+.fc-note { margin: 0 0 8px; }
+.fc-table td .dot { margin-right: 6px; }
+.fc-table .delta { margin-left: 6px; }
+.trend { white-space: nowrap; font-size: 12px; color: var(--haf-text2); }
+.small-btn { padding: 2px 6px; min-height: 28px; font-size: 12px; }
+.haf-table td.forecast { text-decoration: underline dotted; text-underline-offset: 3px; }
+
 /* Schnellerfassung */
 .qe { display: grid; grid-template-columns: minmax(230px, 300px) 1fr; gap: 20px; align-items: start; }
 .qe-amount-col { display: flex; flex-direction: column; gap: 10px; }

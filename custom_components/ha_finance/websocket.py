@@ -18,6 +18,7 @@ _LOGGER = logging.getLogger(__name__)
 
 COMMANDS = [
     "status", "unlock", "lock", "quick_data", "quick_add", "quick_undo", "data", "analysis",
+    "forecast",
     "transactions", "save_category", "delete_category", "save_person", "delete_person",
     "save_account", "delete_account", "save_item", "delete_item", "set_amount",
     "delete_amount", "set_override", "save_transaction", "delete_transaction",

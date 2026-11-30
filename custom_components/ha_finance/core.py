@@ -77,6 +77,7 @@ class FinanceCore:
             "quick_undo": _Command(self._quick_undo, ACCESS_QUICK, writes=True),
             "data": _Command(self._data),
             "analysis": _Command(self._analysis),
+            "forecast": _Command(self._forecast),
             "transactions": _Command(self._transactions),
             "save_category": _Command(self._save_category, writes=True),
             "delete_category": _Command(self._delete_category, writes=True),
@@ -236,6 +237,16 @@ class FinanceCore:
     # ---------------------------------------------------------- reading
     def _data(self, data: dict, caller: Caller) -> dict:
         return self.storage.snapshot(with_transactions=False)
+
+    def _forecast(self, data: dict, caller: Caller) -> dict:
+        mode = data.get("mode") or analysis.MODE_SPREAD
+        if mode not in (analysis.MODE_DUE, analysis.MODE_SPREAD):
+            raise ValidationError("Modus: due oder spread")
+        months = int(data.get("months") or 3)
+        return analysis.forecast(
+            self.storage.snapshot(), self.today(), months=max(1, min(months, 12)), mode=mode,
+            person=data.get("person"), account=data.get("account"),
+        )
 
     def _analysis(self, data: dict, caller: Caller) -> dict:
         today = self.today()

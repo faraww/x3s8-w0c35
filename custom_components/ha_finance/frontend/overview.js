@@ -1,10 +1,11 @@
 // Übersicht: Kennzahlen, Monatsverlauf, Bereiche, Konten.
 import { computed, ref } from "./vendor/vue.esm-browser.prod.js";
 import { MonthChart } from "./chart.js";
+import { ForecastCard } from "./forecast.js";
 import { MONTHS_LONG, euro, euro0, percent } from "./format.js";
 
 export const Overview = {
-  components: { MonthChart },
+  components: { MonthChart, ForecastCard },
   props: { store: { type: Object, required: true } },
   setup(props) {
     const s = props.store;
@@ -159,6 +160,8 @@ export const Overview = {
         </template>
       </div>
     </section>
+
+    <ForecastCard :store="s" />
 
     <section class="haf-card" v-if="a.accounts.length">
       <header><h2>Konten</h2><span class="muted">Ø pro Monat im Jahr {{ a.year }}</span></header>

@@ -589,8 +589,8 @@ class Storage:
                 item = self._c.execute(
                     "SELECT kind, type, category_id FROM items WHERE id=?", (item_id,)
                 ).fetchone()
-                if item["kind"] != KIND_VARIABLE or item["type"] != TYPE_EXPENSE:
-                    raise ValidationError("Nur variable Ausgaben-Posten können Ist-Werte bekommen")
+                if item["type"] != TYPE_EXPENSE or tx_type != TYPE_EXPENSE:
+                    raise ValidationError("Ist-Werte gibt es nur für Ausgaben-Posten")
                 category_id = item["category_id"]
             if tx_type == TYPE_EXPENSE and category_id is None:
                 raise ValidationError("Bereich: bitte auswählen")

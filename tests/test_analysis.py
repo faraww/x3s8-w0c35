@@ -174,3 +174,81 @@ def test_summary_keys():
     assert s["year_expected"] == 120000
     assert s["fixed_month"] == 10000
     assert s["categories_year"] == {"Wohnen": 120000}
+
+
+# --------------------------------------------------------------------------
+# Istwerte ersetzen Planwerte (Kontodaten), Prognose für variable Posten
+
+def tx(id_, date_, amount, item_id=None, category_id=1):
+    return {"id": id_, "date": date_, "amount": amount, "type": "expense", "item_id": item_id, "category_id": category_id}
+
+
+def test_fixed_monthly_actual_replaces_plan_only_in_its_month():
+    it = item(amounts=[["2025-01", 13100]])
+    res = A.analyse(data([it], [tx(1, "2026-03-05", 14500, 1)]), 2026, A.MODE_DUE, TODAY)
+    months = res["totals"]["months"]
+    assert months[2] == 14500 and months[1] == 13100 and months[3] == 13100
+    assert res["categories"][0]["items"][0]["sources"][2] == "actual"
+
+
+def test_fixed_yearly_actual_covers_the_year_without_double_counting():
+    it = item(interval=12, start_month=None, amounts=[["2025-01", 42000]])  # Fälligkeit offen
+    d = data([it], [tx(1, "2026-03-10", 43800, 1)])
+    due = A.analyse(d, 2026, A.MODE_DUE, TODAY)
+    assert due["totals"]["months"][2] == 43800
+    assert due["totals"]["expenses_year"] == 43800
+    assert due["categories"][0]["items"][0]["sources"][0] == "covered"
+    spread = A.analyse(d, 2026, A.MODE_SPREAD, TODAY)
+    assert spread["totals"]["months"] == [pytest.approx(3650)] * 12
+    # Vorjahr ohne Istwert: weiter der Tabellenwert
+    assert A.analyse(d, 2025, A.MODE_DUE, TODAY)["totals"]["expenses_year"] == pytest.approx(42000)
+
+
+def test_quarterly_period_across_year_boundary():
+    it = item(interval=3, start_month=11, amounts=[["2025-01", 9000]])  # Nov, Feb, Mai, Aug
+    assert A.period_months(it, 2026, 1) == ["2025-11", "2025-12", "2026-01"]
+    d = data([it], [tx(1, "2025-12-02", 9100, 1)])
+    months = A.analyse(d, 2026, A.MODE_DUE, TODAY)["totals"]["months"]
+    assert months[0] == 0  # Januar gehört zum schon bezahlten Quartal Nov–Jan
+    assert months[1] == 9000  # Februar: nächste Fälligkeit, noch Plan
+
+
+def test_variable_forecast_shrinks_from_estimate_to_actuals():
+    it = item(kind="variable", amounts=[["2025-01", 50000]])  # Schätzung 500 €
+    acts = {"2026-01": 40000, "2026-02": 42000, "2026-03": 38000, "2026-04": 41000}
+    f = A.forecast_item(it, acts, TODAY)
+    assert f["months"] == 4 and f["actual_avg"] == pytest.approx(40250)
+    assert f["forecast"] == pytest.approx((161000 + 2 * 50000) / 6)
+    assert f["low"] < f["forecast"] < f["high"]
+    assert A.forecast_item(it, {}, TODAY)["forecast"] == 50000  # ohne Daten = Schätzung
+    # laufender Monat zählt nicht in die Prognose
+    assert A.forecast_item(it, {"2026-06": 99999}, TODAY)["months"] == 0
+
+
+def test_variable_months_actual_past_forecast_future():
+    it = item(kind="variable", amounts=[["2025-01", 50000]])
+    txs = [tx(i, f"2026-0{m}-10", 40000, 1) for i, m in enumerate((1, 2, 3, 4), 1)]
+    txs.append(tx(9, "2026-06-03", 10000, 1))  # laufender Monat, wenig bisher
+    res = A.analyse(data([it], txs), 2026, A.MODE_DUE, TODAY)
+    months = res["totals"]["months"]
+    fc = (160000 + 100000) / 6
+    assert months[0] == 40000  # Ist
+    assert months[4] == 50000  # Mai ohne Ist: Tabellenwert
+    assert months[5] == pytest.approx(fc)  # Juni: max(Ist, Prognose)
+    assert months[6] == pytest.approx(fc)  # Zukunft: Prognose
+    assert res["categories"][0]["items"][0]["sources"][6] == "forecast"
+
+
+def test_trend_and_forecast_summary():
+    it = item(kind="variable", amounts=[["2025-01", 30000]])
+    vals = [30000, 30000, 30000, 40000, 40000, 40000]
+    txs = [tx(i, f"2025-{m:02d}-10", v, 1) for i, (m, v) in enumerate(zip(range(7, 13), vals), 1)]
+    txs.append(tx(20, "2025-12-20", 5000, None, 2))  # Einzelausgabe ohne Posten
+    f = A.forecast(data([it, item(id=2, amounts=[["2025-01", 100000]])], txs), date(2026, 1, 15), months=2)
+    row = f["items"][0]
+    assert row["trend"] == "up" and row["months"] == 6
+    assert row["suggested_amount"] == round(row["forecast"])
+    assert f["singles_avg"] == pytest.approx(5000 / 6)
+    assert [m["key"] for m in f["months"]] == ["2026-02", "2026-03"]
+    assert f["months"][0]["fixed"] == 100000
+    assert f["months"][0]["total"] == pytest.approx(100000 + row["forecast"] + 5000 / 6)

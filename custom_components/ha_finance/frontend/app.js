@@ -49,7 +49,7 @@ const Root = {
     watch(() => [s.year, s.mode, s.person, s.account], async () => {
       if (!unlocked.value) return;
       try {
-        await s.loadAnalysis();
+        await Promise.all([s.loadAnalysis(), s.loadForecast()]);
       } catch (err) {
         s.notify(errorText(err));
       }

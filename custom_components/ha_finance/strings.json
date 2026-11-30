@@ -53,6 +53,9 @@
       },
       "fixkosten_monat": {
         "name": "Fixed costs per month"
+      },
+      "prognose_naechster_monat": {
+        "name": "Forecast next month"
       }
     }
   },

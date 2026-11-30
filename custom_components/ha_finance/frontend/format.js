@@ -52,6 +52,12 @@ export function parseEuro(text) {
   return negative ? -cents : cents;
 }
 
+/** "Tanken (ca.)" -> "Tanken", "Liquid  ca." -> "Liquid" */
+export function displayName(name) {
+  const text = String(name || "").replace(/\([^)]*\)/g, " ").replace(/(^|\s)ca\.?(?=\s|$)/gi, " ");
+  return text.replace(/\s+/g, " ").trim() || String(name || "").trim();
+}
+
 export function monthKey(year, month) {
   return `${year}-${String(month).padStart(2, "0")}`;
 }

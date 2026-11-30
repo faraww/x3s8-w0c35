@@ -53,6 +53,12 @@ SENSORS: tuple[FinanceSensorDescription, ...] = (
         translation_key="fixkosten_monat",
         value=lambda s: _eur(s["fixed_month"]),
     ),
+    FinanceSensorDescription(
+        key="prognose_naechster_monat",
+        translation_key="prognose_naechster_monat",
+        value=lambda s: _eur(s["next_month"]),
+        attributes=lambda s: {"monat": s["next_month_key"], "davon_variabel": _eur(s["next_month_variable"])},
+    ),
 )
 
 

@@ -53,6 +53,9 @@
       },
       "fixkosten_monat": {
         "name": "Fixkosten pro Monat"
+      },
+      "prognose_naechster_monat": {
+        "name": "Prognose nächster Monat"
       }
     }
   },
