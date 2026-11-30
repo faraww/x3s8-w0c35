@@ -18,7 +18,7 @@ export function createStore({ hass, kiosk }) {
     analysis: null,
     loading: false,
     error: "",
-    toast: "",
+    toast: null,
     focusCategory: null,
     itemFilter: null,
     editor: null, // { item } für den Posten-Editor
@@ -26,10 +26,16 @@ export function createStore({ hass, kiosk }) {
   });
 
   let toastTimer = null;
-  store.notify = (text) => {
-    store.toast = text;
+  /** Meldung unten; optional mit Aktion { label, run } (z. B. Rückgängig). */
+  store.notify = (text, action = null) => {
+    store.toast = { text, action: action ? markRaw(action) : null };
     clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => (store.toast = ""), 3500);
+    toastTimer = setTimeout(() => (store.toast = null), action ? 6000 : 3500);
+  };
+  store.runToastAction = async () => {
+    const action = store.toast?.action;
+    store.toast = null;
+    if (action) await action.run();
   };
 
   store.setHass = (hass) => {

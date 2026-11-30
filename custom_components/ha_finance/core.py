@@ -7,8 +7,9 @@ Executor auf).
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
-from datetime import date
+from datetime import date, datetime, timedelta, timezone
 from typing import Any, Callable
 
 from . import analysis
@@ -73,6 +74,7 @@ class FinanceCore:
             "lock": _Command(self._lock, ACCESS_NONE),
             "quick_data": _Command(self._quick_data, ACCESS_QUICK),
             "quick_add": _Command(self._quick_add, ACCESS_QUICK, writes=True),
+            "quick_undo": _Command(self._quick_undo, ACCESS_QUICK, writes=True),
             "data": _Command(self._data),
             "analysis": _Command(self._analysis),
             "transactions": _Command(self._transactions),
@@ -163,18 +165,53 @@ class FinanceCore:
 
     # ------------------------------------------------------- quick entry
     def _quick_data(self, data: dict, caller: Caller) -> dict:
-        """Names only (no amounts) for the quick entry form."""
+        """Everything the quick entry needs, without any amounts."""
         snap = self.storage.snapshot(with_transactions=False)
+        since = (self.today() - timedelta(days=USAGE_DAYS)).isoformat()
+        item_uses, cat_uses = self.storage.usage_since(since)
+        cats = {c["id"]: c for c in snap["categories"]}
+        cat_sort = {c["id"]: i for i, c in enumerate(snap["categories"])}
+
+        default_person = next(
+            (p["id"] for p in snap["persons"] if p.get("ha_user_id") and p["ha_user_id"] == caller.user_id),
+            None,
+        )
+        month = analysis.month_key(self.today().year, self.today().month)
+        estimate: dict[str, float] = {}
+        tiles = []
+        for key, variants in group_variable_items(snap["items"]).items():
+            first = variants[0]
+            cat = cats.get(first["category_id"]) or {}
+            # Startreihenfolge ohne Nutzung: größte geschätzte Monatssumme zuerst
+            estimate[key] = sum(analysis.monthly_equivalent(v, month) for v in variants)
+            tiles.append({
+                "key": key,
+                "label": display_name(first["name"]),
+                "category_id": first["category_id"],
+                "color": cat.get("color"),
+                "icon": cat.get("icon"),
+                "uses": sum(item_uses.get(v["id"], 0) for v in variants),
+                "variants": [
+                    {"item_id": v["id"], "person_id": v["person_id"], "account_id": v["account_id"],
+                     "category_id": v["category_id"]}
+                    for v in variants
+                ],
+            })
+        tiles.sort(key=lambda t: (-t["uses"], -estimate[t["key"]], t["label"].casefold()))
+        categories = [
+            {"id": c["id"], "name": c["name"], "color": c["color"], "icon": c["icon"], "uses": cat_uses.get(c["id"], 0)}
+            for c in snap["categories"]
+        ]
+        categories.sort(key=lambda c: (-c["uses"], cat_sort[c["id"]]))
         return {
-            "categories": [{"id": c["id"], "name": c["name"], "color": c["color"], "icon": c["icon"]} for c in snap["categories"]],
+            "tiles": tiles,
+            "categories": categories,
             "persons": [{"id": p["id"], "name": p["name"]} for p in snap["persons"]],
-            "accounts": [{"id": a["id"], "name": a["name"]} for a in snap["accounts"]],
-            "variable_items": [
-                {"id": i["id"], "name": i["name"], "category_id": i["category_id"],
-                 "person_id": i["person_id"], "account_id": i["account_id"]}
-                for i in snap["items"]
-                if i["kind"] == analysis.KIND_VARIABLE and i["type"] == analysis.TYPE_EXPENSE and i["active"]
+            "accounts": [
+                {"id": a["id"], "name": a["name"], "kind": a["kind"], "person_id": a["person_id"]}
+                for a in snap["accounts"]
             ],
+            "default_person_id": default_person,
         }
 
     def _quick_add(self, data: dict, caller: Caller) -> dict:
@@ -183,6 +220,18 @@ class FinanceCore:
         payload["date"] = payload["date"] or self.today().isoformat()
         tx_id = self.storage.save_transaction(payload, user=caller.name)
         return {"id": tx_id}
+
+    def _quick_undo(self, data: dict, caller: Caller) -> dict:
+        """Delete a just-created entry of the same user (few minutes window)."""
+        tx = self.storage.transaction(_id(data))
+        if tx is None:
+            raise ValidationError("Eintrag nicht gefunden")
+        created = datetime.fromisoformat(tx["created_at"])
+        age = (datetime.now(timezone.utc) - created).total_seconds()
+        if tx.get("created_by") != caller.name or age > UNDO_SECONDS:
+            raise ValidationError("Rückgängig ist nicht mehr möglich")
+        self.storage.delete_transaction(tx["id"])
+        return {}
 
     # ---------------------------------------------------------- reading
     def _data(self, data: dict, caller: Caller) -> dict:
@@ -273,37 +322,72 @@ class FinanceCore:
         return {}
 
     # ------------------------------------------------------------ service
-    def add_transaction_by_name(self, data: dict, user: str | None) -> int:
-        """Service ha_finance.ausgabe_erfassen: references by name."""
+    def add_transaction_by_name(
+        self, data: dict, user: str | None, user_id: str | None = None
+    ) -> dict:
+        """Service ha_finance.ausgabe_erfassen (auch für Assist).
+
+        Es reicht Betrag + Posten ("Aldi", "Tanken") oder Betrag + Bereich.
+        Groß-/Kleinschreibung und Zusätze wie "(ca.)" spielen keine Rolle.
+        Die Person kommt aus dem Aufruf, sonst aus dem zugeordneten HA-Benutzer.
+        """
         snap = self.storage.snapshot(with_transactions=False)
 
-        def find(rows: list[dict], name: Any, label: str) -> int | None:
+        def find(rows: list[dict], name: Any, label: str) -> dict | None:
             if name in (None, ""):
                 return None
+            wanted = normalize_name(str(name))
             for row in rows:
-                if row["name"].casefold() == str(name).strip().casefold():
-                    return row["id"]
-            raise ValidationError(f"{label} '{name}' nicht gefunden")
+                if normalize_name(row["name"]) == wanted:
+                    return row
+            raise ValidationError(f"{label} „{name}“ nicht gefunden")
+
+        person = find(snap["persons"], data.get("person"), "Person")
+        if person is None and user_id:
+            person = next((p for p in snap["persons"] if p.get("ha_user_id") == user_id), None)
+        person_id = person["id"] if person else None
+        account = find(snap["accounts"], data.get("konto"), "Konto")
+
+        item = None
+        category = None
+        posten = data.get("posten")
+        if posten:
+            groups = group_variable_items(snap["items"])
+            variants = groups.get(normalize_name(str(posten)))
+            if variants:
+                item = choose_variant(variants, person_id)
+            elif not data.get("bereich"):
+                # Posten unbekannt: vielleicht wurde ein Bereich genannt
+                category = find(snap["categories"], posten, "Posten oder Bereich")
+        if item is None and category is None:
+            category = find(snap["categories"], data.get("bereich"), "Bereich")
+        if item is None and category is None:
+            raise ValidationError("Bitte Posten oder Bereich angeben")
 
         payload = {
             "date": data.get("datum") or self.today().isoformat(),
             "amount": data["betrag"],
             "type": analysis.TYPE_EXPENSE,
-            "category_id": find(snap["categories"], data.get("bereich"), "Bereich"),
-            "item_id": find(
-                [i for i in snap["items"] if i["kind"] == analysis.KIND_VARIABLE],
-                data.get("posten"),
-                "Variabler Posten",
+            "category_id": item["category_id"] if item else category["id"],
+            "item_id": item["id"] if item else None,
+            "person_id": person_id,
+            "account_id": account["id"] if account else (
+                item["account_id"] if item else default_account(snap["accounts"], person_id)
             ),
-            "person_id": find(snap["persons"], data.get("person"), "Person"),
-            "account_id": find(snap["accounts"], data.get("konto"), "Konto"),
             "note": data.get("notiz") or "",
             "source": "service",
         }
         tx_id = self.storage.save_transaction(payload, user=user)
         self.storage.log(user, "service_add_transaction", {"id": tx_id})
         self.notify()
-        return tx_id
+        cat_name = next((c["name"] for c in snap["categories"] if c["id"] == payload["category_id"]), "")
+        return {
+            "id": tx_id,
+            "betrag": data["betrag"] / 100,
+            "posten": display_name(item["name"]) if item else None,
+            "bereich": cat_name,
+            "person": person["name"] if person else "Familie",
+        }
 
     def summary(self) -> dict:
         return analysis.summary(self.storage.snapshot(), self.today())
@@ -324,6 +408,62 @@ DEFAULT_CATEGORIES: list[tuple[str, str, str]] = [
     ("Freizeit & Urlaub", PALETTE[7], "mdi:palm-tree"),
     ("Sonstiges", NEUTRAL, "mdi:dots-horizontal"),
 ]
+
+
+USAGE_DAYS = 90
+UNDO_SECONDS = 180
+
+_PARENS = re.compile(r"\([^)]*\)")
+_CA = re.compile(r"(?<![\w])ca\.?(?![\w])", re.IGNORECASE)
+
+
+def display_name(name: str) -> str:
+    """'Tanken (ca.)' -> 'Tanken', 'Liquid  ca.' -> 'Liquid'."""
+    text = _CA.sub(" ", _PARENS.sub(" ", name))
+    return " ".join(text.split()) or name.strip()
+
+
+def normalize_name(name: str) -> str:
+    """Vergleichsschlüssel: ohne Zusätze, Satzzeichen und Groß-/Kleinschreibung."""
+    text = display_name(name).casefold()
+    text = re.sub(r"[^\w€+]+", " ", text)
+    return " ".join(text.split())
+
+
+def group_variable_items(items: list[dict]) -> dict[str, list[dict]]:
+    """Aktive variable Ausgaben-Posten, gruppiert nach Namen (eine Kachel je Name)."""
+    groups: dict[str, list[dict]] = {}
+    for item in items:
+        if (
+            item["active"]
+            and item["kind"] == analysis.KIND_VARIABLE
+            and item["type"] == analysis.TYPE_EXPENSE
+        ):
+            groups.setdefault(normalize_name(item["name"]), []).append(item)
+    return groups
+
+
+def choose_variant(variants: list[dict], person_id: Any) -> dict:
+    """Variante der Person, sonst die der Familie, sonst die erste."""
+    for v in variants:
+        if v["person_id"] == person_id and person_id is not None:
+            return v
+    for v in variants:
+        if v["person_id"] is None:
+            return v
+    return variants[0]
+
+
+def default_account(accounts: list[dict], person_id: Any) -> int | None:
+    """Privatkonto der Person, sonst das erste gemeinsame Konto."""
+    if person_id is not None:
+        for a in accounts:
+            if a.get("person_id") == person_id and a.get("kind") == "private":
+                return a["id"]
+    for a in accounts:
+        if a.get("kind") == "shared":
+            return a["id"]
+    return None
 
 
 def _id(data: dict, key: str = "id") -> int:

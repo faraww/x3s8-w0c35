@@ -16,7 +16,7 @@ from typing import Any
 
 from .analysis import KIND_FIXED, KIND_VARIABLE, TYPE_EXPENSE, TYPE_INCOME, TYPE_TRANSFER
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 EXPORT_FORMAT = "ha_finance"
 EXPORT_VERSION = 1
 
@@ -214,6 +214,10 @@ class Storage:
         if version < 1:
             conn.executescript(SCHEMA)
             conn.execute("PRAGMA user_version = 1")
+        if version < 2:
+            # Zuordnung Person <-> Home-Assistant-Benutzer (Vorbelegung der Schnellerfassung)
+            conn.execute("ALTER TABLE persons ADD COLUMN ha_user_id TEXT")
+            conn.execute("PRAGMA user_version = 2")
         conn.commit()
 
     @property
@@ -301,6 +305,32 @@ class Storage:
                 )
             ]
 
+    def transaction(self, tx_id: int) -> dict | None:
+        with self._lock:
+            row = self._c.execute("SELECT * FROM transactions WHERE id=?", (tx_id,)).fetchone()
+            return dict(row) if row else None
+
+    def usage_since(self, since_date: str) -> tuple[dict[int, int], dict[int, int]]:
+        """Count expenses per item and per category since *since_date* (YYYY-MM-DD)."""
+        with self._lock:
+            items = {
+                r[0]: r[1]
+                for r in self._c.execute(
+                    "SELECT item_id, COUNT(*) FROM transactions WHERE date >= ? AND item_id IS NOT NULL "
+                    "GROUP BY item_id",
+                    (since_date,),
+                )
+            }
+            cats = {
+                r[0]: r[1]
+                for r in self._c.execute(
+                    "SELECT category_id, COUNT(*) FROM transactions WHERE date >= ? "
+                    "AND category_id IS NOT NULL AND type = 'expense' GROUP BY category_id",
+                    (since_date,),
+                )
+            }
+            return items, cats
+
     # ------------------------------------------------------------ master data
     def save_category(self, data: dict) -> int:
         name = _str(data.get("name"), "Name", max_len=80)
@@ -341,15 +371,24 @@ class Storage:
         name = _str(data.get("name"), "Name", max_len=60)
         color = _color(data.get("color"))
         sort = _int(data.get("sort", 0), "Reihenfolge") or 0
+        ha_user_id = _str(data.get("ha_user_id"), "HA-Benutzer", required=False, max_len=64) or None
         with self._lock:
+            if ha_user_id:
+                # ein HA-Benutzer gehört höchstens zu einer Person
+                self._c.execute(
+                    "UPDATE persons SET ha_user_id=NULL WHERE ha_user_id=? AND id IS NOT ?",
+                    (ha_user_id, data.get("id")),
+                )
             if data.get("id"):
                 pid = self._ref("persons", data["id"], "Person")
                 self._c.execute(
-                    "UPDATE persons SET name=?, color=?, sort=? WHERE id=?", (name, color, sort, pid)
+                    "UPDATE persons SET name=?, color=?, sort=?, ha_user_id=? WHERE id=?",
+                    (name, color, sort, ha_user_id, pid),
                 )
             else:
                 pid = self._c.execute(
-                    "INSERT INTO persons(name, color, sort) VALUES (?, ?, ?)", (name, color, sort)
+                    "INSERT INTO persons(name, color, sort, ha_user_id) VALUES (?, ?, ?, ?)",
+                    (name, color, sort, ha_user_id),
                 ).lastrowid
             self._commit()
             return int(pid)

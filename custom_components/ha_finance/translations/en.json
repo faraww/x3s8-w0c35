@@ -63,19 +63,19 @@
       "fields": {
         "betrag": {
           "name": "Amount",
-          "description": "Amount in euros."
+          "description": "Amount in euros, e.g. 42.50."
         },
         "bereich": {
           "name": "Area",
-          "description": "Name of the area, e.g. Auto."
+          "description": "Optional when an item is given; otherwise the area name, e.g. Auto."
         },
         "posten": {
           "name": "Item",
-          "description": "Optional variable item (estimate) the expense counts towards."
+          "description": "Item such as Aldi or fuel; area, account and estimate follow from it."
         },
         "person": {
           "name": "Person",
-          "description": "Optional person; empty means family."
+          "description": "Optional; otherwise the person mapped to the HA user, else family."
         },
         "konto": {
           "name": "Account",

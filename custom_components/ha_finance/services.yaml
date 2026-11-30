@@ -2,21 +2,15 @@ ausgabe_erfassen:
   fields:
     betrag:
       required: true
-      example: 42.5
-      selector:
-        number:
-          min: 0.01
-          max: 1000000
-          step: 0.01
-          unit_of_measurement: EUR
-          mode: box
-    bereich:
-      required: true
-      example: Auto
+      example: "42,50"
       selector:
         text:
     posten:
-      example: Tanken (ca.)
+      example: Aldi
+      selector:
+        text:
+    bereich:
+      example: Auto
       selector:
         text:
     person:

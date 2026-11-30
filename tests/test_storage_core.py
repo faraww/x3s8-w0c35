@@ -206,15 +206,77 @@ def test_quick_entry_without_pin(core, storage):
     with pytest.raises(AccessDenied):
         core.dispatch("quick_data", {}, guest)
     core.settings.quick_entry_without_pin = True
-    lists = core.dispatch("quick_data", {}, guest)
-    assert lists["variable_items"][0]["id"] == item
-    assert "amounts" not in lists["variable_items"][0]
+    ctx = core.dispatch("quick_data", {}, guest)
+    assert ctx["tiles"][0]["variants"][0]["item_id"] == item
+    assert "amounts" not in str(ctx) and "amount" not in str(ctx)
     core.dispatch("quick_add", {"amount": 4000, "category_id": cat}, guest)
     assert storage.transactions(2026, 6)[0]["created_by"] == "Tablet"
     with pytest.raises(AccessDenied):
         core.dispatch("analysis", {}, guest)
     with pytest.raises(AccessDenied):
         core.dispatch("delete_transaction", {"id": 1}, guest)
+
+
+def test_quick_data_tiles_and_default_person(core, storage):
+    cat = storage.save_category({"name": "Gesundheit"})
+    car = storage.save_category({"name": "Auto"})
+    a = storage.save_person({"name": "Person A", "ha_user_id": "vertraut"})
+    shared = storage.save_account({"name": "Gemeinsam", "kind": "shared"})
+    own = storage.save_account({"name": "Privat A", "kind": "private", "person_id": a})
+    fam = storage.save_item({"name": "Apotheke", "kind": "variable", "category_id": cat, "account_id": shared, "amount": 100})
+    pers = storage.save_item({"name": "Apotheke", "kind": "variable", "category_id": cat, "person_id": a, "account_id": own, "amount": 100})
+    fuel = storage.save_item({"name": "Tanken (ca.)", "kind": "variable", "category_id": car, "account_id": shared, "amount": 100})
+    storage.save_item({"name": "Miete", "kind": "fixed", "category_id": cat, "amount": 100})
+    for _ in range(3):
+        storage.save_transaction({"date": "2026-06-01", "amount": 100, "item_id": fuel})
+
+    ctx = core.dispatch("quick_data", {}, Caller("vertraut"))
+    assert ctx["default_person_id"] == a
+    labels = [t["label"] for t in ctx["tiles"]]
+    assert labels == ["Tanken", "Apotheke"]  # häufigste zuerst, "(ca.)" entfernt, fixe Posten fehlen
+    apo = ctx["tiles"][1]
+    assert {v["item_id"] for v in apo["variants"]} == {fam, pers}
+    assert ctx["categories"][0]["name"] == "Auto"  # meistgenutzter Bereich zuerst
+
+
+def test_quick_undo(core, storage):
+    cat, _, _, _ = _seed(storage)
+    core.settings.quick_entry_without_pin = True
+    tablet = Caller("gast", name="Tablet", kiosk=True)
+    other = Caller("gast2", name="Anderes Gerät", kiosk=True)
+    tx = core.dispatch("quick_add", {"amount": 990, "category_id": cat}, tablet)["id"]
+    with pytest.raises(ValidationError):
+        core.dispatch("quick_undo", {"id": tx}, other)
+    core.dispatch("quick_undo", {"id": tx}, tablet)
+    assert storage.transaction(tx) is None
+    with pytest.raises(ValidationError):
+        core.dispatch("quick_undo", {"id": tx}, tablet)
+
+
+def test_person_user_mapping_is_unique(storage):
+    a = storage.save_person({"name": "A", "ha_user_id": "u1"})
+    b = storage.save_person({"name": "B", "ha_user_id": "u1"})
+    persons = {p["id"]: p for p in storage.snapshot()["persons"]}
+    assert persons[a]["ha_user_id"] is None and persons[b]["ha_user_id"] == "u1"
+
+
+def test_migration_from_v1(tmp_path):
+    import sqlite3
+
+    from custom_components.ha_finance.storage import SCHEMA
+
+    path = tmp_path / "alt.db"
+    conn = sqlite3.connect(path)
+    conn.executescript(SCHEMA)
+    conn.execute("INSERT INTO persons(name) VALUES ('Alt')")
+    conn.execute("PRAGMA user_version = 1")
+    conn.commit()
+    conn.close()
+    st = Storage(path)
+    st.open()
+    person = st.snapshot()["persons"][0]
+    assert person["name"] == "Alt" and person["ha_user_id"] is None
+    st.close()
 
 
 def test_writes_notify_and_log(core):
@@ -227,12 +289,47 @@ def test_writes_notify_and_log(core):
 
 
 def test_service_by_name(core, storage):
-    _seed(storage)
-    tx = core.add_transaction_by_name({"betrag": 5500, "bereich": "auto", "posten": "Tanken", "person": "Kind"}, "Erwachsener")
-    row = storage.transactions(2026, 6)[0]
-    assert row["id"] == tx and row["source"] == "service" and row["item_id"] is not None
+    cat, kid, acc, item = _seed(storage)
+    res = core.add_transaction_by_name({"betrag": 5500, "posten": "tanken", "person": "Kind"}, "Erwachsener")
+    row = storage.transaction(res["id"])
+    assert row["source"] == "service" and row["item_id"] == item and row["category_id"] == cat
+    assert row["person_id"] == kid and row["account_id"] == acc
+    assert res == {"id": res["id"], "betrag": 55.0, "posten": "Tanken", "bereich": "Auto", "person": "Kind"}
     with pytest.raises(ValidationError):
         core.add_transaction_by_name({"betrag": 1, "bereich": "Unbekannt"}, None)
+    with pytest.raises(ValidationError):
+        core.add_transaction_by_name({"betrag": 1, "posten": "Gibtsnicht"}, None)
+
+
+def test_service_posten_variants_and_fallbacks(core, storage):
+    cat = storage.save_category({"name": "Gesundheit"})
+    gift = storage.save_category({"name": "Freizeit"})
+    a = storage.save_person({"name": "Person A", "ha_user_id": "user-a"})
+    shared = storage.save_account({"name": "Gemeinsam", "kind": "shared"})
+    own = storage.save_account({"name": "Privat A", "kind": "private", "person_id": a})
+    fam = storage.save_item({"name": "Apotheke", "kind": "variable", "category_id": cat, "account_id": shared, "amount": 1})
+    pers = storage.save_item({"name": "Apotheke", "kind": "variable", "category_id": cat, "person_id": a, "account_id": own, "amount": 1})
+
+    # Person aus dem HA-Benutzer -> deren Variante und Konto
+    res = core.add_transaction_by_name({"betrag": 100, "posten": "Apotheke"}, "A", user_id="user-a")
+    row = storage.transaction(res["id"])
+    assert row["item_id"] == pers and row["account_id"] == own and res["person"] == "Person A"
+    # ohne Zuordnung -> Familie
+    res = core.add_transaction_by_name({"betrag": 100, "posten": "APOTHEKE"}, "Tablet", user_id="unbekannt")
+    assert storage.transaction(res["id"])["item_id"] == fam and res["person"] == "Familie"
+    # Posten-Wort ist ein Bereich -> Einzelausgabe im Bereich, Konto automatisch
+    res = core.add_transaction_by_name({"betrag": 2500, "posten": "freizeit", "notiz": "Kino"}, "A", user_id="user-a")
+    row = storage.transaction(res["id"])
+    assert row["item_id"] is None and row["category_id"] == gift and row["account_id"] == own
+
+
+def test_names_normalized():
+    from custom_components.ha_finance.core import display_name, normalize_name
+
+    assert display_name("Tanken (ca.)") == "Tanken"
+    assert display_name("Liquid  ca.") == "Liquid"
+    assert normalize_name("Obi und Toom") == normalize_name("obi  UND toom")
+    assert normalize_name("PSN Guth.+EK") == "psn guth +ek"
 
 
 def test_unknown_command(core):

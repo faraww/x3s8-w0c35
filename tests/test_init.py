@@ -106,6 +106,12 @@ async def test_service_and_sensors(hass: HomeAssistant, hass_ws_client, hass_adm
     await hass.services.async_call(
         DOMAIN, "ausgabe_erfassen", {"betrag": 42.5, "bereich": "Mobilität", "notiz": "Tanken"}, blocking=True
     )
+    # Text-Betrag wie von Assist, Bereich über das Posten-Feld, mit Antwort
+    response = await hass.services.async_call(
+        DOMAIN, "ausgabe_erfassen", {"betrag": "7,50 €", "posten": "mobilität"},
+        blocking=True, return_response=True,
+    )
+    assert response["betrag"] == 7.5 and response["bereich"] == "Mobilität"
     await hass.async_block_till_done()
 
     registry = er.async_get(hass)
@@ -115,8 +121,8 @@ async def test_service_and_sensors(hass: HomeAssistant, hass_ws_client, hass_adm
     }
     assert all(ids.values())
     month = hass.states.get(ids["ausgaben_monat"])
-    assert float(month.state) == 42.5
-    assert float(hass.states.get(ids["ausgaben_jahr_bisher"]).state) == 42.5
+    assert float(month.state) == 50.0
+    assert float(hass.states.get(ids["ausgaben_jahr_bisher"]).state) == 50.0
     assert month.attributes["unit_of_measurement"] == "EUR"
 
 

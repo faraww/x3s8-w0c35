@@ -65,7 +65,7 @@ const Root = {
     return { s, VIEWS, unlocked, showFilters, resetIdle, fatal, seed, empty };
   },
   template: `
-  <div class="haf-root" :class="{ kiosk: s.kiosk, narrow: s.narrow }" @pointerdown="resetIdle" @keydown="resetIdle">
+  <div class="haf-root" lang="de" :class="{ kiosk: s.kiosk, narrow: s.narrow }" @pointerdown="resetIdle" @keydown="resetIdle">
     <header class="haf-header">
       <ha-menu-button v-if="!s.kiosk && s.narrow" :hass.prop="s.hass" :narrow.prop="s.narrow"></ha-menu-button>
       <h1>Finanzen</h1>
@@ -127,7 +127,7 @@ const Root = {
       </main>
       <ItemEditor v-if="s.editor && s.data" :store="s" />
     </template>
-    <div v-if="s.toast" class="haf-toast" role="status">{{ s.toast }}</div>
+    <div v-if="s.toast" class="haf-toast" role="status"><span>{{ s.toast.text }}</span><button v-if="s.toast.action" class="toast-action" @click="s.runToastAction()">{{ s.toast.action.label }}</button></div>
   </div>`,
 };
 

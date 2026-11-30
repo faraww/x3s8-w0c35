@@ -1,5 +1,5 @@
 // Einstellungen: Bereiche, Personen, Konten, Import/Export.
-import { ref } from "./vendor/vue.esm-browser.prod.js";
+import { onMounted, ref } from "./vendor/vue.esm-browser.prod.js";
 import { downloadBlob, todayIso } from "./format.js";
 
 const PALETTE = ["#257de0", "#f47230", "#00b894", "#f2a600", "#ee7fac", "#008a17", "#6a4ce2", "#ec4647"];
@@ -14,6 +14,14 @@ export const SettingsView = {
     const importFile = ref(null);
     const importPayload = ref(null);
     const confirmDelete = ref(null);
+    const haUsers = ref([]);
+    onMounted(async () => {
+      try {
+        haUsers.value = await s.call("users");
+      } catch (_e) {
+        haUsers.value = [];
+      }
+    });
 
     const saveCat = (c) => s.write("save_category", c, "Bereich gespeichert");
     const addCat = async () => {
@@ -81,7 +89,7 @@ export const SettingsView = {
 
     return {
       s, newCat, addCat, saveCat, moveCat, del, confirmDelete, newPerson, addPerson, savePerson,
-      newAccount, addAccount, saveAccount, exportData, pickFile, runImport, importPayload, importFile,
+      newAccount, addAccount, saveAccount, exportData, pickFile, runImport, importPayload, importFile, haUsers,
     };
   },
   template: `
@@ -105,10 +113,15 @@ export const SettingsView = {
       <header><h2>Personen</h2><span class="muted">„Familie“ gibt es immer</span></header>
       <div v-for="p in s.data.persons" :key="p.id" class="set-row">
         <input :value="p.name" @change="savePerson({ ...p, name: $event.target.value })" aria-label="Name" />
+        <select v-if="haUsers.length" :value="p.ha_user_id || ''" @change="savePerson({ ...p, ha_user_id: $event.target.value || null })" aria-label="HA-Benutzer">
+          <option value="">– kein HA-Benutzer –</option>
+          <option v-for="u in haUsers" :key="u.id" :value="u.id">{{ u.name }}</option>
+        </select>
         <button v-if="confirmDelete !== 'p' + p.id" class="btn icon" @click="confirmDelete = 'p' + p.id" aria-label="Löschen"><ha-icon icon="mdi:delete-outline"></ha-icon></button>
         <button v-else class="btn danger" @click="del('delete_person', p.id, 'Person gelöscht')">Löschen</button>
       </div>
       <form class="inline-form" @submit.prevent="addPerson"><input v-model="newPerson" placeholder="Neue Person" /><button class="btn" type="submit">Anlegen</button></form>
+      <p class="muted small">Mit zugeordnetem HA-Benutzer ist die Person bei der Schnellerfassung vorausgewählt. Geräte ohne Zuordnung (z. B. Wandtablets) erfassen für „Familie“.</p>
     </section>
 
     <section class="haf-card">

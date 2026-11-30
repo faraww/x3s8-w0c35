@@ -93,7 +93,14 @@ def main() -> None:
             )
             name = msg["type"].split("/", 1)[1]
             try:
-                result = {"ok": True, "result": core.dispatch(name, msg.get("data") or {}, caller)}
+                if name == "users":  # in HA liefert websocket.py die echten Benutzer
+                    if core.access_level(caller) != core_mod.ACCESS_FULL:
+                        raise core_mod.AccessDenied("Finanzen sind gesperrt")
+                    result = {"ok": True, "result": [
+                        {"id": "trusted", "name": "Testbenutzer"}, {"id": "guest", "name": "Gast"},
+                    ]}
+                else:
+                    result = {"ok": True, "result": core.dispatch(name, msg.get("data") or {}, caller)}
             except core_mod.AccessDenied as err:
                 result = {"ok": False, "code": "locked", "message": str(err)}
             except storage_mod.ValidationError as err:

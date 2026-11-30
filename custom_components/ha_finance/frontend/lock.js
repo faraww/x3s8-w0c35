@@ -1,9 +1,9 @@
 // Sperrbildschirm mit PIN-Feld; optional Schnellerfassung ohne PIN.
 import { onBeforeUnmount, onMounted, ref } from "./vendor/vue.esm-browser.prod.js";
-import { EntryForm } from "./transactions.js";
+import { QuickEntry } from "./quick.js";
 
 export const LockScreen = {
-  components: { EntryForm },
+  components: { QuickEntry },
   props: { store: { type: Object, required: true } },
   setup(props) {
     const s = props.store;
@@ -11,7 +11,6 @@ export const LockScreen = {
     const error = ref("");
     const busy = ref(false);
     const quickOpen = ref(false);
-    const quickLists = ref(null);
 
     const press = async (d) => {
       if (busy.value || pin.value.length >= 4) return;
@@ -40,16 +39,11 @@ export const LockScreen = {
     onMounted(() => window.addEventListener("keydown", onKey));
     onBeforeUnmount(() => window.removeEventListener("keydown", onKey));
 
-    const openQuick = async () => {
-      try {
-        quickLists.value = await s.call("quick_data");
-        quickOpen.value = true;
-      } catch (err) {
-        s.notify(err.message || "Fehler");
-      }
+    const openQuick = () => {
+      quickOpen.value = true;
     };
 
-    return { s, pin, error, busy, press, back, quickOpen, openQuick, quickLists };
+    return { s, pin, error, busy, press, back, quickOpen, openQuick };
   },
   template: `
   <div class="haf-lock">
@@ -73,7 +67,7 @@ export const LockScreen = {
     </template>
     <div v-else class="haf-card quick">
       <header><h2>Ausgabe erfassen</h2><button class="btn icon" @click="quickOpen = false" aria-label="Schließen"><ha-icon icon="mdi:close"></ha-icon></button></header>
-      <EntryForm :store="s" :lists="quickLists" quick @done="quickOpen = false" />
+      <QuickEntry :store="s" quick />
     </div>
   </div>`,
 };

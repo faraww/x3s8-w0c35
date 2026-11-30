@@ -63,19 +63,19 @@
       "fields": {
         "betrag": {
           "name": "Betrag",
-          "description": "Betrag in Euro."
+          "description": "Betrag in Euro, z. B. 42,50."
         },
         "bereich": {
           "name": "Bereich",
-          "description": "Name des Bereichs, z. B. Auto."
+          "description": "Optional, wenn ein Posten genannt ist; sonst Name des Bereichs, z. B. Auto."
         },
         "posten": {
           "name": "Posten",
-          "description": "Optional: variabler Posten (Schätzwert), auf den die Ausgabe zählt."
+          "description": "Posten, z. B. Aldi oder Tanken. Bereich, Konto und Schätzung ergeben sich daraus."
         },
         "person": {
           "name": "Person",
-          "description": "Optional: Person; leer bedeutet Familie."
+          "description": "Optional; sonst die dem HA-Benutzer zugeordnete Person, sonst Familie."
         },
         "konto": {
           "name": "Konto",

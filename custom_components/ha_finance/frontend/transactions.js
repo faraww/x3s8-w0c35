@@ -1,6 +1,7 @@
 // Einzelne Ausgaben: Erfassungsformular (auch Schnellerfassung im Kiosk) und Monatsliste.
 import { computed, reactive, ref, watch } from "./vendor/vue.esm-browser.prod.js";
 import { MONTHS_LONG, dateLabel, euro, parseEuro, plain, todayIso } from "./format.js";
+import { QuickEntry } from "./quick.js";
 
 export const EntryForm = {
   props: {
@@ -127,10 +128,11 @@ export const EntryForm = {
 };
 
 export const TransactionList = {
-  components: { EntryForm },
+  components: { EntryForm, QuickEntry },
   props: { store: { type: Object, required: true } },
   setup(props) {
     const s = props.store;
+    const detailed = ref(false);
     const now = new Date();
     const month = ref(s.year === now.getFullYear() ? now.getMonth() + 1 : 12);
     const rows = ref([]);
@@ -174,13 +176,27 @@ export const TransactionList = {
       confirmId.value = null;
     };
 
-    return { s, month, rows, editing, lists, shift, sum, itemName, remove, confirmId, MONTHS_LONG, euro, dateLabel };
+    const edit = (r) => {
+      editing.value = r;
+      detailed.value = true;
+    };
+    const closeForm = () => {
+      editing.value = null;
+      detailed.value = false;
+    };
+
+    return { s, month, rows, editing, detailed, edit, closeForm, lists, shift, sum, itemName, remove, confirmId, MONTHS_LONG, euro, dateLabel };
   },
   template: `
   <div class="haf-tx">
     <section class="haf-card">
-      <header><h2>{{ editing ? 'Ausgabe bearbeiten' : 'Ausgabe erfassen' }}</h2></header>
-      <EntryForm :store="s" :lists="lists" :edit="editing" @done="editing = null" />
+      <header>
+        <h2>{{ editing ? 'Eintrag bearbeiten' : detailed ? 'Einnahme oder Ausgabe mit Details' : 'Ausgabe erfassen' }}</h2>
+        <button v-if="!detailed" class="btn text" @click="detailed = true">Einnahme / mit Details</button>
+        <button v-else class="btn text" @click="closeForm">Zur Schnellerfassung</button>
+      </header>
+      <QuickEntry v-if="!detailed" :store="s" @saved="s.reload()" />
+      <EntryForm v-else :store="s" :lists="lists" :edit="editing" @done="closeForm" />
     </section>
     <section class="haf-card">
       <header>
@@ -198,7 +214,7 @@ export const TransactionList = {
           <div class="post-meta">{{ dateLabel(r.date) }} · {{ s.category(r.category_id)?.name || '–' }}<template v-if="r.item_id"> · {{ itemName(r.item_id) }}</template> · {{ s.personName(r.person_id) }}<template v-if="r.account_id"> · {{ s.accountName(r.account_id) }}</template><template v-if="r.created_by"> · {{ r.created_by }}</template></div>
         </div>
         <span class="num strong" :class="{ income: r.type === 'income' }">{{ r.type === 'income' ? '+' : '' }}{{ euro(r.amount) }}</span>
-        <button class="btn icon" @click="editing = r" aria-label="Bearbeiten"><ha-icon icon="mdi:pencil-outline"></ha-icon></button>
+        <button class="btn icon" @click="edit(r)" aria-label="Bearbeiten"><ha-icon icon="mdi:pencil-outline"></ha-icon></button>
         <button v-if="confirmId !== r.id" class="btn icon" @click="confirmId = r.id" aria-label="Löschen"><ha-icon icon="mdi:delete-outline"></ha-icon></button>
         <button v-else class="btn danger" @click="remove(r)">Löschen</button>
       </div>
