@@ -17,7 +17,9 @@ export default {
     try {
       // Version holen, damit immer die passende (ungecachte) Fassung geladen wird
       const status = await this.hass.callWS({ type: "ha_finance/status", kiosk: true });
-      const mod = await import(`/ha_finance_static/${status.version}/app.js`);
+      // Volle URL: aus Blob-Modulen heraus lassen sich reine Pfade nicht auflösen
+      const url = new URL(`/ha_finance_static/${status.version}/app.js`, window.location.origin).href;
+      const mod = await import(url);
       this.app = mod.mountFinance(this.$refs.host, { hass: this.hass, kiosk: true });
     } catch (err) {
       this.error = (err && err.message) || "Finanzen nicht erreichbar";

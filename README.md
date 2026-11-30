@@ -46,7 +46,7 @@ Die App lässt sich in jede eigene Seite oder jedes eigene Panel einhängen (Kio
 
 ```js
 const status = await hass.callWS({ type: "ha_finance/status", kiosk: true });
-const { mountFinance } = await import(`/ha_finance_static/${status.version}/app.js`);
+const { mountFinance } = await import(new URL(`/ha_finance_static/${status.version}/app.js`, location.origin).href);
 const app = mountFinance(element, { hass, kiosk: true }); // app.setHass(hass), app.unmount()
 ```
 
