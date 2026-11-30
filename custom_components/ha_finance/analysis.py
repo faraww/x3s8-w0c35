@@ -578,7 +578,6 @@ def forecast(
     items = data.get("items", [])
     item_by_id = {i["id"]: i for i in items}
     actuals = collect_actuals(data)
-    current = month_key(today.year, today.month)
 
     variable = [
         i for i in items

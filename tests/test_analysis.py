@@ -242,7 +242,7 @@ def test_variable_months_actual_past_forecast_future():
 def test_trend_and_forecast_summary():
     it = item(kind="variable", amounts=[["2025-01", 30000]])
     vals = [30000, 30000, 30000, 40000, 40000, 40000]
-    txs = [tx(i, f"2025-{m:02d}-10", v, 1) for i, (m, v) in enumerate(zip(range(7, 13), vals), 1)]
+    txs = [tx(i, f"2025-{m:02d}-10", v, 1) for i, (m, v) in enumerate(zip(range(7, 13), vals, strict=True), 1)]
     txs.append(tx(20, "2025-12-20", 5000, None, 2))  # Einzelausgabe ohne Posten
     f = A.forecast(data([it, item(id=2, amounts=[["2025-01", 100000]])], txs), date(2026, 1, 15), months=2)
     row = f["items"][0]
