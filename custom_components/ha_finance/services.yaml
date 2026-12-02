@@ -1,0 +1,29 @@
+ausgabe_erfassen:
+  fields:
+    betrag:
+      required: true
+      example: "42,50"
+      selector:
+        text:
+    posten:
+      example: Aldi
+      selector:
+        text:
+    bereich:
+      example: Auto
+      selector:
+        text:
+    person:
+      example: Kind
+      selector:
+        text:
+    konto:
+      example: Gemeinschaftskonto
+      selector:
+        text:
+    datum:
+      selector:
+        date:
+    notiz:
+      selector:
+        text:

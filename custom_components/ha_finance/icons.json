@@ -1,0 +1,7 @@
+{
+  "services": {
+    "ausgabe_erfassen": {
+      "service": "mdi:cash-plus"
+    }
+  }
+}

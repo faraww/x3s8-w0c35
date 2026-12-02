@@ -1,0 +1,98 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Haushaltsfinanzen",
+        "description": "Lege eine 4-stellige PIN fest. Sie entsperrt die Finanzdaten auf geteilten Geräten wie den Wandtablets.",
+        "data": {
+          "pin": "PIN",
+          "pin_repeat": "PIN wiederholen"
+        }
+      }
+    },
+    "error": {
+      "pin_format": "Die PIN muss genau 4 Ziffern haben.",
+      "pin_mismatch": "Die PINs stimmen nicht überein."
+    },
+    "abort": {
+      "already_configured": "Haushaltsfinanzen sind bereits eingerichtet.",
+      "single_instance_allowed": "Haushaltsfinanzen sind bereits eingerichtet."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Haushaltsfinanzen",
+        "description": "Die hier gewählten Benutzer sehen das Finanz-Panel ohne PIN. Im Kiosk-Modus ist die PIN immer nötig.",
+        "data": {
+          "trusted_users": "Benutzer ohne PIN",
+          "unlock_minutes": "Entsperrdauer im Sidebar-Panel",
+          "kiosk_lock_minutes": "Automatische Sperre im Kiosk-Modus nach Inaktivität",
+          "quick_entry_without_pin": "Schnellerfassung von Ausgaben im Kiosk-Modus ohne PIN erlauben",
+          "sensors": "Beträge als Sensoren bereitstellen (für alle Benutzer lesbar!)",
+          "new_pin": "Neue PIN (optional)",
+          "new_pin_repeat": "Neue PIN wiederholen"
+        }
+      }
+    },
+    "error": {
+      "pin_format": "Die PIN muss genau 4 Ziffern haben.",
+      "pin_mismatch": "Die PINs stimmen nicht überein."
+    }
+  },
+  "entity": {
+    "sensor": {
+      "ausgaben_monat": {
+        "name": "Ausgaben Monat"
+      },
+      "ausgaben_jahr_erwartet": {
+        "name": "Ausgaben Jahr erwartet"
+      },
+      "ausgaben_jahr_bisher": {
+        "name": "Ausgaben Jahr bisher"
+      },
+      "fixkosten_monat": {
+        "name": "Fixkosten pro Monat"
+      },
+      "prognose_naechster_monat": {
+        "name": "Prognose nächster Monat"
+      }
+    }
+  },
+  "services": {
+    "ausgabe_erfassen": {
+      "name": "Ausgabe erfassen",
+      "description": "Erfasst eine einzelne Ausgabe in den Haushaltsfinanzen.",
+      "fields": {
+        "betrag": {
+          "name": "Betrag",
+          "description": "Betrag in Euro, z. B. 42,50."
+        },
+        "bereich": {
+          "name": "Bereich",
+          "description": "Optional, wenn ein Posten genannt ist; sonst Name des Bereichs, z. B. Auto."
+        },
+        "posten": {
+          "name": "Posten",
+          "description": "Posten, z. B. Aldi oder Tanken. Bereich, Konto und Schätzung ergeben sich daraus."
+        },
+        "person": {
+          "name": "Person",
+          "description": "Optional; sonst die dem HA-Benutzer zugeordnete Person, sonst Familie."
+        },
+        "konto": {
+          "name": "Konto",
+          "description": "Optional: zahlendes Konto."
+        },
+        "datum": {
+          "name": "Datum",
+          "description": "Standard ist heute."
+        },
+        "notiz": {
+          "name": "Notiz",
+          "description": "Optionale Notiz."
+        }
+      }
+    }
+  }
+}
