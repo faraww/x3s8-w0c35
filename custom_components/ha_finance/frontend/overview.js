@@ -414,7 +414,7 @@ export const Overview = {
             <div v-for="(it, idx) in itemsOf(c)" :key="it.id" class="item-row" :class="{ on: focusItem === it.id }" :style="{ order: 2 * idx }" @click="pickItem(it.id)" title="Anteil im Monatsverlauf hervorheben">
               <span class="item-name">{{ displayName(it.name) }}
                 <span v-if="it.person_id != null" class="tag">{{ s.personName(it.person_id) }}</span>
-                <span v-if="it.kind === 'variable'" class="tag soft">variabel</span>
+                <span v-if="it.kind === 'variable'" class="tag soft">{{ s.data?.items.find((x) => x.id === it.id)?.irregular ? 'unregelmäßig' : 'variabel' }}</span>
                 <span v-if="it.kind === 'cash'" class="tag soft" title="abzüglich bar bezahlter Posten">Abhebungen netto</span>
                 <span v-if="s.isCashAccount(it.account_id)" class="tag cash">bar</span>
                 <span v-if="it.due_unknown && it.kind === 'fixed'" class="tag soft">Fälligkeit offen</span>

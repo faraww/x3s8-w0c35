@@ -25,7 +25,7 @@ export const ItemEditor = {
         id: it.id, name: it.name, type: it.type, kind: it.kind, category_id: it.category_id,
         person_id: it.person_id, account_id: it.account_id, target_account_id: it.target_account_id,
         interval: it.interval, start_month: it.start_month, months: [...(it.months || [])],
-        begin: it.begin || "", end: it.end || "", note: it.note || "", active: it.active, tax: it.tax ?? null,
+        begin: it.begin || "", end: it.end || "", note: it.note || "", active: it.active, tax: it.tax ?? null, irregular: !!it.irregular,
         amount: "", valid_from: it.begin || currentMonthKey(),
       });
       error.value = "";
@@ -46,7 +46,7 @@ export const ItemEditor = {
         person_id: form.person_id, account_id: form.account_id,
         target_account_id: form.type === "transfer" ? form.target_account_id : null,
         interval: Number(form.interval), start_month: form.start_month ? Number(form.start_month) : null,
-        months: form.months, begin: form.begin || null, end: form.end || null, note: form.note, active: form.active, tax: form.tax,
+        months: form.months, begin: form.begin || null, end: form.end || null, note: form.note, active: form.active, tax: form.tax, irregular: form.kind === "variable" && form.irregular,
       };
       if (isNew.value) {
         const cents = parseEuro(form.amount);
@@ -178,6 +178,7 @@ export const ItemEditor = {
             <option :value="0">nicht relevant</option>
           </select>
         </label>
+        <label v-if="form.kind === 'variable' && form.type === 'expense'" class="check wide"><input type="checkbox" v-model="form.irregular" /> einmalig / unregelmäßig – nicht hochrechnen (Prognose zählt nur Gebuchtes)</label>
         <label class="wide">Notiz<input v-model="form.note" maxlength="500" /></label>
         <div v-if="error" class="error wide">{{ error }}</div>
         <div class="wide row">

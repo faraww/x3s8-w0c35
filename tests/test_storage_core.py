@@ -417,7 +417,7 @@ def test_migration_v2_to_v4_keeps_data(tmp_path):
         "ALTER TABLE items DROP COLUMN tax", "ALTER TABLE transactions DROP COLUMN tax",
         "ALTER TABLE transactions DROP COLUMN counterparty", "ALTER TABLE transactions DROP COLUMN import_key",
         "DROP TABLE import_keys", "ALTER TABLE accounts DROP COLUMN iban", "DROP TABLE import_rules",
-        "ALTER TABLE categories DROP COLUMN excluded", "DROP TABLE import_runs",
+        "ALTER TABLE categories DROP COLUMN excluded", "DROP TABLE import_runs", "ALTER TABLE items DROP COLUMN irregular",
         "PRAGMA user_version = 2",
     ):
         conn.execute(stmt)
@@ -593,3 +593,11 @@ def test_analysis_hides_categories_and_items(core, storage):
     assert all(c["id"] != other for c in hidden["categories"])
     no_item = core.dispatch("analysis", {"year": 2026, "basis": "actual", "hide_items": [item]}, TRUSTED)
     assert no_item["totals"]["months"][1] == 3000
+
+
+def test_item_irregular_flag(storage):
+    cat, _, _, _ = _seed(storage)
+    iid = storage.save_item({"name": "Möbel", "category_id": cat, "kind": "variable", "irregular": True, "amount": 1000})
+    assert next(i for i in storage.snapshot()["items"] if i["id"] == iid)["irregular"] is True
+    storage.patch_item(iid, {"irregular": False})
+    assert next(i for i in storage.snapshot()["items"] if i["id"] == iid)["irregular"] is False

@@ -333,3 +333,12 @@ def test_due_hint_only_for_fixed_items():
     variable = item(id=2, kind="variable", interval=12)
     hints = A.analyse(data([fixed, variable]), 2026, A.MODE_DUE, TODAY)["hints"]
     assert hints["due_unknown"] == [1]
+
+
+def test_irregular_item_is_not_projected():
+    it = item(kind="variable", interval=12, amounts=[["2025-01", 120000]], irregular=True)
+    txs = [tx(1, "2026-03-10", 50000, 1)]
+    res = A.analyse(data([it], txs), 2026, A.MODE_DUE, TODAY)
+    months = res["totals"]["months"]
+    assert months[2] == 50000 and months[5] == 0 and months[11] == 0
+    assert A.forecast_item(it, {"2026-03": 50000}, TODAY)["forecast"] == 0

@@ -147,7 +147,7 @@ export const ItemList = {
       <div v-for="it in g.items" :key="it.id" class="post" :class="{ inactive: !it.active }">
         <div class="post-main" @click="s.editor = { item: it }">
           <div class="post-name">{{ it.name }}
-            <span v-if="it.kind === 'variable'" class="tag soft">variabel</span>
+            <span v-if="it.kind === 'variable'" class="tag soft">{{ it.irregular ? 'unregelmäßig' : 'variabel' }}</span>
             <span v-if="it.kind === 'cash'" class="tag soft">Abhebungen</span>
             <span v-if="s.isCashAccount(it.account_id)" class="tag cash">bar</span>
             <span v-if="!it.active" class="tag soft">archiviert</span>

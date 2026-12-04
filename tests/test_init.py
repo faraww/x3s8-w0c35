@@ -51,7 +51,7 @@ async def test_setup_panel_and_websocket(hass: HomeAssistant, hass_ws_client, ha
     entry = await _setup(hass)
     assert PANEL_URL_PATH in hass.data["frontend_panels"]
     panel = hass.data["frontend_panels"][PANEL_URL_PATH]
-    assert panel.config["_panel_custom"]["module_url"].startswith("/ha_finance_static/0.4.18-")
+    assert panel.config["_panel_custom"]["module_url"].startswith("/ha_finance_static/0.4.19-")
 
     client = await hass_ws_client(hass)
     await client.send_json_auto_id({"type": f"{DOMAIN}/status"})

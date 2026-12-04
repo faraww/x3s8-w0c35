@@ -169,8 +169,11 @@ def forecast_item(item: dict, actual_months: dict[str, float], today: date) -> d
     nxt = month_key(today.year + today.month // 12, today.month % 12 + 1)
     estimate = monthly_equivalent(item, nxt)
     forecast = (sum(values) + FORECAST_PRIOR_WEIGHT * estimate) / (n + FORECAST_PRIOR_WEIGHT)
+    if item.get("irregular"):
+        # einmalig/unregelmäßig: zählt nur, was gebucht ist – keine Hochrechnung
+        forecast = 0.0
     low = high = None
-    if n >= 3:
+    if n >= 3 and not item.get("irregular"):
         mean = sum(values) / n
         std = (sum((v - mean) ** 2 for v in values) / n) ** 0.5
         low, high = max(0.0, forecast - std), forecast + std
@@ -865,7 +868,7 @@ def forecast(
 
     rows = []
     for item in variable:
-        if not item.get("active", True):
+        if not item.get("active", True) or item.get("irregular"):
             continue
         if not (_matches_person(item.get("person_id"), person) and _matches_account(item.get("account_id"), account)):
             continue

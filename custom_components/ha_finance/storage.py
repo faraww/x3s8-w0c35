@@ -17,7 +17,7 @@ from typing import Any
 
 from .analysis import KIND_CASH, KIND_FIXED, KIND_VARIABLE, TYPE_EXPENSE, TYPE_INCOME, TYPE_TRANSFER
 
-SCHEMA_VERSION = 5
+SCHEMA_VERSION = 6
 EXPORT_FORMAT = "ha_finance"
 EXPORT_VERSION = 1
 
@@ -303,6 +303,10 @@ class Storage:
                 "skipped INTEGER, user TEXT)"
             )
             conn.execute("PRAGMA user_version = 5")
+        if version < 6:
+            # einmalige/unregelmäßige Posten: keine Hochrechnung in Prognosen
+            conn.execute("ALTER TABLE items ADD COLUMN irregular INTEGER NOT NULL DEFAULT 0")
+            conn.execute("PRAGMA user_version = 6")
         conn.commit()
 
     @property
@@ -362,6 +366,7 @@ class Storage:
                 item = dict(r)
                 item["months"] = json.loads(item["months"]) if item["months"] else []
                 item["active"] = bool(item["active"])
+                item["irregular"] = bool(item.get("irregular"))
                 item["amounts"] = amounts.get(item["id"], [])
                 item["overrides"] = overrides.get(item["id"], {})
                 item["override_notes"] = override_notes.get(item["id"], {})
@@ -607,6 +612,8 @@ class Storage:
                 )
                 if "tax" in data:
                     self._c.execute("UPDATE items SET tax=? WHERE id=?", (tax, item_id))
+                if "irregular" in data:
+                    self._c.execute("UPDATE items SET irregular=? WHERE id=?", (int(bool(data["irregular"])), item_id))
             else:
                 item_id = self._c.execute(
                     "INSERT INTO items(name, type, kind, category_id, person_id, account_id, "
@@ -614,7 +621,8 @@ class Storage:
                     "active) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                     values,
                 ).lastrowid
-                self._c.execute("UPDATE items SET tax=? WHERE id=?", (tax, item_id))
+                self._c.execute("UPDATE items SET tax=?, irregular=? WHERE id=?",
+                                (tax, int(bool(data.get("irregular"))), item_id))
                 if data.get("amount") is not None:
                     valid_from = _month(data.get("valid_from") or begin, "Gültig ab", allow_none=True)
                     self._c.execute(
@@ -633,7 +641,7 @@ class Storage:
             item = dict(row)
             item["months"] = json.loads(item["months"]) if item["months"] else []
             item["active"] = bool(item["active"])
-            allowed = {"name", "kind", "category_id", "person_id", "account_id", "interval", "start_month",
+            allowed = {"irregular", "name", "kind", "category_id", "person_id", "account_id", "interval", "start_month",
                        "months", "begin", "end", "note", "active", "tax"}
             unknown = set(fields) - allowed
             if unknown:
