@@ -437,12 +437,13 @@ export const Overview = {
                   <span class="muted">{{ dateLabel(r.date).slice(0, 6) }}</span>
                   <span class="tx-main"><span class="tx-title">{{ txTitle(r) }}</span><span class="tx-sub">{{ txSub(r) }}</span></span>
                   <span class="num strong" :class="{ income: r.amount < 0 || r.type === 'income' }">{{ euro(r.type === 'income' ? -r.amount : r.amount) }}</span>
+                  <ha-icon v-if="!s.kiosk" class="row-edit" icon="mdi:pencil-outline" title="Zuordnung ändern"></ha-icon>
                 </button>
                 <div v-if="openTx === r.id" class="cat-tx-detail muted small">
                   <div v-if="r.counterparty">Gegenpartei: {{ r.counterparty }}</div>
                   <div v-if="r.note">Verwendungszweck: {{ r.note }}</div>
                   <div>{{ dateLabel(r.date) }} · {{ s.accountName(r.account_id) }} · {{ s.personName(r.person_id) }}<template v-if="r.source === 'import'"> · aus Kontoimport</template></div>
-                  <TxAssign v-if="!s.kiosk && r.type === 'expense'" :store="s" :tx="r" @done="openTx = null" />
+                  <TxAssign v-if="!s.kiosk" :store="s" :tx="r" @done="openTx = null" />
                 </div>
               </template>
               <button v-if="shownTx.length > txLimit" class="btn text" @click="txLimit += 50">weitere {{ Math.min(50, shownTx.length - txLimit) }} von {{ shownTx.length - txLimit }} anzeigen</button>
@@ -455,11 +456,19 @@ export const Overview = {
       <div v-if="!m && drillMonth != null && focusPart" class="drill">
         <header><h3>{{ focusPart.name }} · {{ MONTHS_LONG[drillMonth - 1] }} {{ a.year }}</h3>
           <span class="muted">{{ drillTx.length }} Buchungen · {{ euro(drillSum) }}</span></header>
-        <div v-for="r in drillTx" :key="r.id" class="drill-row">
-          <span class="muted">{{ dateLabel(r.date).slice(0, 6) }}</span>
-          <span class="tx-title">{{ r.note || r.counterparty || focusPart.name }}</span>
-          <span class="num strong">{{ euro(r.amount) }}</span>
-        </div>
+        <template v-for="r in drillTx" :key="r.id">
+          <button class="cat-tx-row" :class="{ open: openTx === 'd' + r.id }" @click="openTx = openTx === 'd' + r.id ? null : 'd' + r.id">
+            <span class="muted">{{ dateLabel(r.date).slice(0, 6) }}</span>
+            <span class="tx-main"><span class="tx-title">{{ txTitle(r) }}</span><span class="tx-sub">{{ txSub(r) }}</span></span>
+            <span class="num strong">{{ euro(r.amount) }}</span>
+            <ha-icon v-if="!s.kiosk" class="row-edit" icon="mdi:pencil-outline" title="Zuordnung ändern"></ha-icon>
+          </button>
+          <div v-if="openTx === 'd' + r.id" class="cat-tx-detail muted small">
+            <div v-if="r.counterparty">Gegenpartei: {{ r.counterparty }}</div>
+            <div v-if="r.note">Verwendungszweck: {{ r.note }}</div>
+            <TxAssign v-if="!s.kiosk" :store="s" :tx="r" @done="openTx = null" />
+          </div>
+        </template>
         <p v-if="!drillTx.length" class="muted small">Keine Buchung in diesem Monat. In der Auswertung steht der Plan- oder Prognosewert von {{ euro(drillPlan) }}.</p>
         <p v-else-if="Math.abs(drillPlan - drillSum) > 1" class="muted small">In der Auswertung zählen {{ euro(drillPlan) }} (verteilt, Plan oder Prognose statt reiner Buchungssumme).</p>
       </div>

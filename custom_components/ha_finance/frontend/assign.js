@@ -20,8 +20,10 @@ export const TxAssign = {
         items: d.items.filter((i) => i.active && i.type === props.tx.type && i.category_id === c.id),
       }));
     });
+    const isIncome = computed(() => props.tx.type === "income");
+    const incomeItems = computed(() => (s.data?.items || []).filter((i) => i.active && i.type === "income"));
     const current = computed(() =>
-      props.tx.item_id ? `i:${props.tx.item_id}` : props.tx.category_id ? `c:${props.tx.category_id}` : "");
+      props.tx.item_id ? `i:${props.tx.item_id}` : isIncome.value ? "n:" : props.tx.category_id ? `c:${props.tx.category_id}` : "");
     const creating = ref(false);
     const form = reactive({ name: "", category: "", newCategory: "", same: false, rule: true });
     const busy = ref(false);
@@ -76,6 +78,25 @@ export const TxAssign = {
       const itemId = kind === "i" ? Number(id) : null;
       const categoryId = kind === "c" ? Number(id) : null;
       busy.value = true;
+      if (kind === "g") {
+        // Einnahme als Gutschrift im Bereich: wird zur negativen Ausgabe
+        try {
+          const t = props.tx;
+          await s.call("save_transaction", {
+            id: t.id, date: t.date, amount: -Math.abs(t.amount), type: "expense", note: t.note, person_id: t.person_id,
+            account_id: t.account_id, item_id: null, category_id: Number(id),
+          });
+          if (form.same && counterparty.value) {
+            try { await s.call("save_rule", { pattern: counterparty.value, category_id: Number(id) }); } catch (_e) { /* egal */ }
+          }
+          await finish("Als Gutschrift zugeordnet – mindert die Ausgaben");
+        } catch (err) {
+          fail(err);
+        } finally {
+          busy.value = false;
+        }
+        return;
+      }
       try {
         await assignOne(itemId, categoryId);
         const n = await assignSame(itemId, categoryId);
@@ -119,17 +140,28 @@ export const TxAssign = {
       }
     };
 
-    return { s, groups, current, creating, form, busy, counterparty, choose, create, displayName };
+    return { s, isIncome, incomeItems, groups, current, creating, form, busy, counterparty, choose, create, displayName };
   },
   template: `
   <div class="tx-assign" @click.stop>
     <select :value="creating ? 'new' : current" :disabled="busy" @change="choose($event.target.value)" aria-label="Zuordnung">
       <option value="" disabled>Zuordnen …</option>
+      <template v-if="isIncome">
+        <option value="n:">Einnahme ohne Posten</option>
+        <optgroup label="Einnahmen-Posten">
+          <option v-for="it in incomeItems" :key="it.id" :value="'i:' + it.id">{{ displayName(it.name) }}{{ it.person_id != null ? ' · ' + s.personName(it.person_id) : '' }}</option>
+        </optgroup>
+        <optgroup label="Gutschrift im Bereich (Erstattung – mindert Ausgaben)">
+          <option v-for="g in groups" :key="'g' + g.id" :value="'g:' + g.id">{{ g.name }}</option>
+        </optgroup>
+      </template>
+      <template v-else>
       <option value="new">＋ Neuer Posten …</option>
       <optgroup v-for="g in groups" :key="g.id" :label="g.name">
         <option :value="'c:' + g.id">{{ g.name }} (Einzelausgabe)</option>
         <option v-for="it in g.items" :key="it.id" :value="'i:' + it.id">{{ displayName(it.name) }}{{ it.person_id != null ? ' · ' + s.personName(it.person_id) : '' }}</option>
       </optgroup>
+      </template>
     </select>
     <div v-if="creating" class="tx-new">
       <input v-model="form.name" placeholder="Name, z. B. Werkstatt" @keydown.enter="create" />

@@ -46,6 +46,7 @@ export const ItemTx = {
           <span class="muted">{{ dateLabel(r.date).slice(0, 6) }}{{ r.date.slice(0, 4) !== String(year) ? ' ' + r.date.slice(2, 4) : '' }}</span>
           <span class="tx-main"><span class="tx-title">{{ title(r) }}</span><span class="tx-sub">{{ sub(r) }}</span></span>
           <span class="num strong">{{ euro(r.amount) }}</span>
+          <ha-icon v-if="!s.kiosk" class="row-edit" icon="mdi:pencil-outline" title="Zuordnung ändern"></ha-icon>
         </button>
         <div v-if="open === r.id" class="cat-tx-detail muted small">
           <div v-if="r.counterparty">Gegenpartei: {{ r.counterparty }}</div>

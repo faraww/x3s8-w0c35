@@ -371,6 +371,8 @@ header.fold h2 ha-icon { color: var(--haf-text2); margin-left: -4px; }
 .tx-day { display: flex; justify-content: space-between; gap: 12px; padding: 12px 0 4px; color: var(--haf-text2); font-size: 12px; font-weight: 500; border-bottom: 1px solid var(--haf-divider); }
 button.tx-row { width: 100%; border: 0; border-top: 0; border-bottom: 1px solid var(--haf-divider); background: none; text-align: left; cursor: pointer; padding: 7px 0; min-height: 40px; }
 button.tx-row:hover { background: var(--haf-hover); }
+.row-edit { --mdc-icon-size: 18px; color: var(--haf-text2); opacity: .55; }
+button.cat-tx-row:hover .row-edit, button.tx-row:hover .row-edit, .open .row-edit { opacity: 1; color: var(--haf-accent); }
 .tx-main { display: flex; flex-direction: column; }
 .tx-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tx-sub { color: var(--haf-text2); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -417,7 +419,7 @@ button.tx-row:hover { background: var(--haf-hover); }
 .cat-tx.nested .cat-tx-head { color: var(--haf-text); }
 .cat-tx.nested button.cat-tx-row:hover, .cat-tx.nested button.cat-tx-row.open { background: var(--card-background-color, #fff); }
 .cat-tx-head { display: flex; justify-content: space-between; gap: 10px; color: var(--haf-text2); font-size: 12px; font-weight: 500; padding: 4px 0; }
-button.cat-tx-row { display: grid; grid-template-columns: 52px 1fr auto; gap: 10px; align-items: center; width: 100%; border: 0; border-top: 1px dashed var(--haf-divider); background: none; text-align: left; cursor: pointer; padding: 6px 0; }
+button.cat-tx-row { display: grid; grid-template-columns: 52px 1fr auto auto; gap: 10px; align-items: center; width: 100%; border: 0; border-top: 1px dashed var(--haf-divider); background: none; text-align: left; cursor: pointer; padding: 6px 0; }
 button.cat-tx-row:hover, button.cat-tx-row.open { background: var(--haf-hover); }
 .cat-tx-detail { padding: 4px 0 8px 62px; overflow-wrap: anywhere; }
 .ring-col { display: flex; flex-direction: column; align-items: center; gap: 4px; }

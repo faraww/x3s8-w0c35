@@ -313,9 +313,10 @@ export const TransactionList = {
           <span class="tx-main"><span class="tx-title">{{ r.title }}</span><span v-if="r.sub" class="tx-sub">{{ r.sub }}</span></span>
           <ha-icon v-if="r.taxed" class="tx-tax" icon="mdi:file-document-check-outline" title="steuerlich relevant"></ha-icon>
           <span class="num strong" :class="{ income: r.type === 'income' }">{{ r.type === 'income' ? '+' : '' }}{{ euro(r.amount) }}</span>
+          <ha-icon v-if="!s.kiosk" class="row-edit" icon="mdi:pencil-outline" title="Zuordnung ändern"></ha-icon>
         </button>
         <div v-if="openId === r.id" class="tx-inline">
-          <TxAssign v-if="r.type === 'expense' && !s.kiosk" :store="s" :tx="shown.find((x) => x.id === r.id)" @done="openId = null" />
+          <TxAssign v-if="!s.kiosk" :store="s" :tx="shown.find((x) => x.id === r.id)" @done="openId = null" />
           <span v-if="r.note && r.note !== r.title" class="muted small tx-note">{{ r.note }}</span>
           <button class="btn text" @click="edit(r)">Alle Details …</button>
         </div>
