@@ -342,3 +342,20 @@ def test_irregular_item_is_not_projected():
     months = res["totals"]["months"]
     assert months[2] == 50000 and months[5] == 0 and months[11] == 0
     assert A.forecast_item(it, {"2026-03": 50000}, TODAY)["forecast"] == 0
+
+
+def test_persons_breakdown_independent_of_person_filter():
+    d = data(
+        [item(id=1, person_id=None), item(id=2, person_id=7, category_id=2, amounts=[["2025-01", 5000]])],
+        transactions=[{"id": 1, "date": "2026-03-10", "amount": 2500, "type": "expense", "category_id": 2,
+                       "item_id": None, "person_id": 8, "account_id": 1}],
+    )
+    d["persons"] = [{"id": 7, "name": "Miri", "color": "#ff0000", "sort": 0}, {"id": 8, "name": "Lea", "color": None, "sort": 1}]
+    for person in (None, 7):
+        res = A.analyse(d, 2026, A.MODE_DUE, TODAY, person=person)
+        rows = {r["id"]: r for r in res["persons"]}
+        assert [r["name"] for r in res["persons"]] == ["Familie", "Miri", "Lea"]
+        assert rows[None]["total"] == 120000 and rows[7]["total"] == 60000 and rows[8]["total"] == 2500
+        assert rows[8]["months"][2] == 2500 and rows[8]["singles"] == 2500
+        assert rows[7]["categories"][0]["id"] == 2 and rows[7]["prev_total"] == 60000
+        assert abs(sum(r["share"] for r in res["persons"]) - 1) < 1e-9

@@ -605,6 +605,14 @@ def analyse(
         )
     accounts.sort(key=lambda a: (a["sort"], a["name"]))
 
+    # Aufstellung je Person: immer alle Personen (unabhängig vom Personenfilter), Konto-Filter gilt
+    if person is None:
+        every, every_prev = values, prev
+    else:
+        every = _year_values(data, year, mode, today, None, account, basis)
+        every_prev = _year_values(data, year - 1, mode, today, None, account, basis)
+    persons = _person_rows(data, every, every_prev)
+
     hidden = excluded_categories(data)
     result_categories = [
         c
@@ -635,12 +643,74 @@ def analyse(
             "income_months": income_months,
         },
         "categories": result_categories,
+        "persons": persons,
         "accounts": accounts,
         "outside": values["outside"],
         "current_month": _current_month(data, year, today, months_total, person, account),
         "hints": _hints(data, year, today),
         "monthly_fixed": monthly_fixed(data, today),
     }
+
+
+def _person_rows(data: dict, values: dict, prev: dict) -> list[dict]:
+    """Ausgaben je Person (None = Familie): Monate, Summe, Vorjahr, fix/variabel, Bereiche."""
+    rows: dict[Any, dict] = {}
+
+    def _row(pid: Any) -> dict:
+        if pid not in rows:
+            rows[pid] = {
+                "id": pid, "months": [0.0] * 12, "total": 0.0, "prev_total": 0.0,
+                "fixed": 0.0, "variable": 0.0, "singles": 0.0, "categories": {},
+            }
+        return rows[pid]
+
+    def _add_cat(row: dict, cat_id: Any, idx: int | None, months: list | None, amount: float) -> None:
+        cat = row["categories"].setdefault(cat_id, {"id": cat_id, "months": [0.0] * 12, "total": 0.0})
+        if months is not None:
+            for i, v in enumerate(months):
+                cat["months"][i] += v
+        else:
+            cat["months"][idx] += amount
+        cat["total"] += amount
+
+    for item in values["expense_items"].values():
+        row = _row(item.get("person_id"))
+        for i, v in enumerate(item["months"]):
+            row["months"][i] += v
+        row["total"] += item["total"]
+        row["variable" if item["kind"] in VARIABLE_KINDS else "fixed"] += item["total"]
+        _add_cat(row, item.get("category_id"), None, item["months"], item["total"])
+    for tx in values["singles"]:
+        if tx.get("type", TYPE_EXPENSE) == TYPE_INCOME:
+            continue
+        row = _row(tx.get("person_id"))
+        idx = tx["_month"] - 1
+        row["months"][idx] += tx["amount"]
+        row["total"] += tx["amount"]
+        row["variable"] += tx["amount"]
+        row["singles"] += tx["amount"]
+        _add_cat(row, tx.get("category_id"), idx, None, tx["amount"])
+    for item in prev["expense_items"].values():
+        _row(item.get("person_id"))["prev_total"] += item["total"]
+    for tx in prev["singles"]:
+        if tx.get("type", TYPE_EXPENSE) != TYPE_INCOME:
+            _row(tx.get("person_id"))["prev_total"] += tx["amount"]
+
+    known = {p["id"]: p for p in data.get("persons", [])}
+    total = sum(r["total"] for r in rows.values())
+    result = []
+    for pid, row in rows.items():
+        if not (row["total"] or row["prev_total"]):
+            continue
+        person = known.get(pid)
+        row["name"] = "Familie" if pid is None else (person["name"] if person else "Unbekannt")
+        row["color"] = person.get("color") if person else None
+        row["sort"] = -1 if pid is None else (person.get("sort", 0) if person else 999)
+        row["share"] = row["total"] / total if total else 0.0
+        row["categories"] = sorted(row["categories"].values(), key=lambda c: -c["total"])
+        result.append(row)
+    result.sort(key=lambda r: (r["sort"], r["name"]))
+    return result
 
 
 def _current_month(data: dict, year: int, today: date, months_total: list, person: Any, account: Any) -> dict | None:
