@@ -410,6 +410,17 @@ button.cat-tx-row:hover .row-edit, button.tx-row:hover .row-edit, .open .row-edi
 .haf-donut .d-label { fill: var(--haf-text2); font-size: 12px; }
 .haf-donut .d-value { fill: var(--haf-text); font-size: 22px; font-weight: 600; }
 .cat-row { grid-template-columns: minmax(120px, 1fr) 90px 80px 56px 64px; }
+/* Ausgaben nach Person */
+.person-row .p-stack { grid-column: 1 / -1; display: flex; gap: 2px; height: 8px; margin: 2px 0 2px 18px; }
+.person-row .p-stack span { display: block; height: 100%; border-radius: 3px; min-width: 2px; }
+.person-row.filtered .cat-name { font-weight: 600; }
+.person-row.filtered .cat-name::after { content: "Filter"; font-size: 11px; font-weight: 400; padding: 1px 6px; border-radius: 8px; background: color-mix(in srgb, var(--haf-accent) 18%, transparent); color: var(--haf-text); }
+.p-items { display: flex; flex-direction: column; box-shadow: inset 3px 0 0 var(--cat, var(--haf-accent)); padding-left: 18px; }
+.p-cat { display: grid; grid-template-columns: minmax(110px, 1fr) 1.4fr 80px 52px; gap: 10px; align-items: center; padding: 5px 0; border-top: 1px dashed var(--haf-divider); }
+.p-cat:first-child { border-top: 0; }
+.p-bar { height: 8px; background: var(--haf-hover); border-radius: 4px; overflow: hidden; }
+.p-bar span { display: block; height: 100%; border-radius: 4px; }
+.p-foot { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; padding-top: 6px; border-top: 1px solid var(--haf-divider); }
 .outside { margin: 12px 0 0; }
 .month-pick { display: flex; align-items: center; }
 .month-pick select { min-width: 130px; }
@@ -466,6 +477,8 @@ button.tx-row.open { background: var(--haf-hover); }
 
 @media (max-width: 720px) {
   .cats-wrap { grid-template-columns: 1fr; gap: 8px; }
+  .p-cat { grid-template-columns: minmax(0, 1fr) auto 44px; }
+  .p-cat .p-bar { display: none; }
   .haf-donut svg { max-width: 200px; }
   .cat-row { grid-template-columns: 1fr auto auto auto; grid-template-areas: "name share total delta"; gap: 4px 10px; }
   .cat-row .cat-name { grid-area: name; white-space: normal; }

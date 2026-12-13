@@ -157,6 +157,7 @@ export const SettingsView = {
     <section class="haf-card">
       <header><h2>Personen</h2><span class="muted">„Familie“ gibt es immer</span></header>
       <div v-for="p in s.data.persons" :key="p.id" class="set-row">
+        <input type="color" :value="p.color || '#7fa3d1'" @change="savePerson({ ...p, color: $event.target.value })" aria-label="Farbe" title="Farbe in den Diagrammen" />
         <input :value="p.name" @change="savePerson({ ...p, name: $event.target.value })" aria-label="Name" />
         <select v-if="haUsers.length" :value="p.ha_user_id || ''" @change="savePerson({ ...p, ha_user_id: $event.target.value || null })" aria-label="HA-Benutzer">
           <option value="">– kein HA-Benutzer –</option>

@@ -21,6 +21,7 @@ export const Donut = {
     selected: { default: null },
     label: { type: String, default: "" },
     fold: { type: Boolean, default: true }, // kleine Anteile zu "Übrige" zusammenfassen
+    aria: { type: String, default: "Anteil der Bereiche an den Ausgaben" },
   },
   emits: ["select"],
   setup(props, { emit }) {
@@ -51,7 +52,7 @@ export const Donut = {
   },
   template: `
   <div class="haf-donut">
-    <svg :viewBox="'0 0 ' + SIZE + ' ' + SIZE" role="img" aria-label="Anteil der Bereiche an den Ausgaben" @mouseleave="hover = null">
+    <svg :viewBox="'0 0 ' + SIZE + ' ' + SIZE" role="img" :aria-label="aria" @mouseleave="hover = null">
       <path v-for="s in segments" :key="String(s.id)" :d="s.path" :fill="s.color || 'var(--haf-neutral)'"
             :class="{ dim: active && active.id !== s.id, pick: s.id !== 'rest' }"
             @mouseenter="hover = s.id" @click="pick(s)"><title>{{ s.name }}: {{ euro0(s.value) }} ({{ percent(s.share) }})</title></path>

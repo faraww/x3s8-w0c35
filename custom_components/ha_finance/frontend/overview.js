@@ -5,10 +5,11 @@ import { ForecastCard } from "./forecast.js";
 import { Donut } from "./donut.js";
 import { YearTable } from "./table.js";
 import { TxAssign } from "./assign.js";
+import { PersonCard } from "./persons.js";
 import { MONTHS, MONTHS_LONG, dateLabel, displayName, euro, euro0, percent, remember } from "./format.js";
 
 export const Overview = {
-  components: { MonthChart, ForecastCard, Donut, YearTable, TxAssign },
+  components: { MonthChart, ForecastCard, Donut, YearTable, TxAssign, PersonCard },
   props: { store: { type: Object, required: true } },
   setup(props) {
     const s = props.store;
@@ -475,6 +476,8 @@ export const Overview = {
       <p v-if="a.outside && a.outside.count" class="muted small outside">
         Nicht in der Auswertung (z. B. Anlagen): {{ a.outside.count }} Buchungen, {{ euro0(a.outside.expenses) }} Abgang, {{ euro0(a.outside.income) }} Zugang.</p>
     </section>
+
+    <PersonCard :store="s" />
 
     <ForecastCard :store="s" />
 
