@@ -410,6 +410,57 @@ button.cat-tx-row:hover .row-edit, button.tx-row:hover .row-edit, .open .row-edi
 .haf-donut .d-label { fill: var(--haf-text2); font-size: 12px; }
 .haf-donut .d-value { fill: var(--haf-text); font-size: 22px; font-weight: 600; }
 .cat-row { grid-template-columns: minmax(120px, 1fr) 90px 80px 56px 64px; }
+/* Geldfluss */
+.flow { position: relative; }
+.flow svg { display: block; overflow: visible; max-width: 100%; }
+.flow .ribbon { opacity: .38; transition: opacity .15s; }
+.flow .ribbon:hover { opacity: .6; }
+.flow .ribbon.dim { opacity: .08; }
+.flow .node { cursor: pointer; }
+.flow text { fill: var(--haf-text); font-size: 12px; pointer-events: none; }
+.flow .f-name { font-weight: 500; }
+.flow .f-val { fill: var(--haf-text2); font-size: 11px; font-variant-numeric: tabular-nums; }
+.flow .f-mid { paint-order: stroke; stroke: var(--haf-card); stroke-width: 3px; stroke-linejoin: round; }
+.flow-hint { margin: 8px 0 0; }
+/* Sparquote */
+.sv-kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; margin-bottom: 8px; }
+.sv-kpis .kpi-value { font-size: 24px; }
+.sv-good { color: var(--haf-good); fill: var(--haf-good); }
+.sv-warn { color: var(--haf-warn); fill: var(--haf-warn); }
+.sv-bad { color: var(--haf-critical); fill: var(--haf-critical); }
+.sv-chart .sv-bar { cursor: pointer; }
+.sv-chart rect.future { opacity: .4; }
+.sv-chart .sv-bar.sel rect:not([fill]) { stroke: var(--haf-text); stroke-width: 1.5; }
+.sv-chart text.sv-val { font-size: 10px; fill: var(--haf-text2); }
+.sv-chart text.current { fill: var(--haf-accent); font-weight: 700; }
+.sv-avg { stroke: var(--haf-text2); stroke-dasharray: 4 4; stroke-width: 1; }
+/* Monats-Tempo */
+.pace { margin-top: 12px; }
+.pace-head { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 4px 12px; font-size: 13px; margin-bottom: 4px; }
+.pace-typ { fill: none; stroke: var(--haf-text2); stroke-width: 1.5; stroke-dasharray: 5 4; }
+.pace-now { fill: none; stroke: var(--haf-accent); stroke-width: 2.5; stroke-linejoin: round; stroke-linecap: round; }
+.pace-area { fill: color-mix(in srgb, var(--haf-accent) 16%, transparent); stroke: none; }
+.pace-dot { fill: var(--haf-accent); stroke: var(--haf-card); stroke-width: 2; }
+.pace-exp { stroke: var(--haf-warn); stroke-dasharray: 2 4; stroke-width: 1.2; }
+.haf-chart text.pace-exp-l { fill: var(--haf-warn); font-size: 11px; }
+.pace-sw-typ { background: none !important; border-top: 2px dashed var(--haf-text2); height: 0 !important; vertical-align: 3px !important; }
+/* Große Zahlungen voraus */
+.up-top { display: grid; grid-template-columns: minmax(180px, 240px) 1fr; gap: 20px; align-items: end; }
+.up-bars { position: relative; display: grid; grid-template-columns: repeat(6, 1fr); gap: 8px; height: 150px; padding-top: 4px; }
+.up-col { display: flex; flex-direction: column; align-items: center; gap: 4px; border: 0; background: none; cursor: pointer; padding: 0; min-width: 0; border-radius: 8px; }
+.up-col.on { background: var(--haf-hover); }
+.up-col.none { cursor: default; }
+.up-val { font-size: 11px; color: var(--haf-text2); font-variant-numeric: tabular-nums; min-height: 14px; white-space: nowrap; }
+.up-bar { position: relative; flex: 1; width: calc(100% + 8px); display: flex; align-items: flex-end; justify-content: center; }
+.up-res { position: absolute; left: 0; right: 0; height: 0; border-top: 1.5px dashed var(--haf-good); pointer-events: none; }
+.up-legend i { display: inline-block; width: 18px; border-top: 1.5px dashed var(--haf-good); vertical-align: 3px; margin-right: 6px; }
+.up-bar span { display: block; width: 60%; max-width: 40px; border-radius: 4px 4px 0 0; background: color-mix(in srgb, var(--haf-accent) 70%, var(--haf-card)); min-height: 0; }
+.up-bar span.over { background: var(--haf-accent); }
+.up-m { font-size: 12px; color: var(--haf-text2); }
+.up-list { margin-top: 10px; }
+.up-month { display: flex; justify-content: space-between; padding: 8px 0 4px; border-top: 1px solid var(--haf-divider); font-weight: 500; }
+.up-row { display: grid; grid-template-columns: 1fr auto 90px; gap: 10px; align-items: center; padding: 5px 0 5px 4px; border-top: 1px dashed var(--haf-divider); }
+.tag.paid { background: color-mix(in srgb, var(--haf-good) 20%, transparent); color: var(--haf-text); }
 /* Ausgaben nach Person */
 .person-row .p-stack { grid-column: 1 / -1; display: flex; gap: 2px; height: 8px; margin: 2px 0 2px 18px; }
 .person-row .p-stack span { display: block; height: 100%; border-radius: 3px; min-width: 2px; }
@@ -477,6 +528,9 @@ button.tx-row.open { background: var(--haf-hover); }
 
 @media (max-width: 720px) {
   .cats-wrap { grid-template-columns: 1fr; gap: 8px; }
+  .up-top { grid-template-columns: 1fr; gap: 10px; }
+  .up-row { grid-template-columns: 1fr 80px; }
+  .up-row > .muted { display: none; }
   .p-cat { grid-template-columns: minmax(0, 1fr) auto 44px; }
   .p-cat .p-bar { display: none; }
   .haf-donut svg { max-width: 200px; }

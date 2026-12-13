@@ -644,6 +644,9 @@ def analyse(
         },
         "categories": result_categories,
         "persons": persons,
+        "incomes": _income_rows(values),
+        "upcoming": upcoming(data, today, person, account),
+        "pace": pace(data, year, today, person, account),
         "accounts": accounts,
         "outside": values["outside"],
         "current_month": _current_month(data, year, today, months_total, person, account),
@@ -711,6 +714,122 @@ def _person_rows(data: dict, values: dict, prev: dict) -> list[dict]:
         result.append(row)
     result.sort(key=lambda r: (r["sort"], r["name"]))
     return result
+
+
+def _income_rows(values: dict) -> list[dict]:
+    """Einnahmen nach Quelle (Posten, Einzelbuchungen als "Sonstige Einnahmen") für das Geldfluss-Bild."""
+    rows = [
+        {"id": r["id"], "name": r["name"], "months": list(r["months"]), "total": r["total"]}
+        for r in values["income_items"].values() if r["total"]
+    ]
+    other = [0.0] * 12
+    for tx in values["singles"]:
+        if tx.get("type", TYPE_EXPENSE) == TYPE_INCOME:
+            other[tx["_month"] - 1] += tx["amount"]
+    if any(other):
+        rows.append({"id": "other", "name": "Sonstige Einnahmen", "months": other, "total": sum(other)})
+    rows.sort(key=lambda r: -r["total"])
+    return rows
+
+
+UPCOMING_MONTHS = 6
+
+
+def upcoming(data: dict, today: date, person: Any = None, account: Any = None) -> dict:
+    """Große Zahlungen voraus: nicht monatliche feste Ausgaben der nächsten Monate und die nötige Rücklage.
+
+    Rücklage = Jahressumme dieser Posten / 12 (so viel im Monat zurücklegen, damit nichts ein Loch reißt).
+    """
+    hidden = excluded_categories(data)
+    current = month_key(today.year, today.month)
+    actuals = collect_actuals(data)
+    months = []
+    y, m = today.year, today.month
+    for _ in range(UPCOMING_MONTHS):
+        months.append((y, m))
+        y, m = (y + 1, 1) if m == 12 else (y, m + 1)
+    rows = []
+    reserve = 0.0
+    for item in data.get("items", []):
+        if item.get("type", TYPE_EXPENSE) != TYPE_EXPENSE or item.get("kind", KIND_FIXED) != KIND_FIXED:
+            continue
+        if item.get("interval", 1) == 1 or item.get("category_id") in hidden or not item.get("active", True):
+            continue
+        if not (_matches_person(item.get("person_id"), person) and _matches_account(item.get("account_id"), account)):
+            continue
+        if item_active(item, current):
+            reserve += monthly_equivalent(item, current)
+        due = due_months(item)
+        if due is None:
+            continue
+        for yy, mm in months:
+            if mm not in due:
+                continue
+            value = due_value(item, yy, mm)
+            if not value:
+                continue
+            key = month_key(yy, mm)
+            rows.append({
+                "id": item["id"], "name": item.get("name", ""), "category_id": item.get("category_id"),
+                "person_id": item.get("person_id"), "month": key, "amount": value,
+                "paid": actuals.get(item["id"], {}).get(key, 0.0),
+            })
+    rows.sort(key=lambda r: (r["month"], -r["amount"]))
+    return {
+        "months": [month_key(yy, mm) for yy, mm in months],
+        "items": rows,
+        "reserve": reserve,
+        "year": reserve * 12,
+    }
+
+
+PACE_MONTHS = 6  # so viele Vormonate mit Buchungen bilden den "üblichen" Verlauf
+
+
+def pace(data: dict, year: int, today: date, person: Any = None, account: Any = None) -> dict | None:
+    """Monats-Tempo: gebuchte Ausgaben im laufenden Monat Tag für Tag gegen den üblichen Verlauf.
+
+    Üblich = Mittel der aufsummierten Tageswerte der letzten Monate mit Buchungen (bis 6).
+    Nur im laufenden Jahr.
+    """
+    if year != today.year:
+        return None
+    hidden = excluded_categories(data)
+    by_month: dict[str, list[float]] = defaultdict(lambda: [0.0] * 31)
+    for tx in data.get("transactions", []):
+        if tx.get("type", TYPE_EXPENSE) != TYPE_EXPENSE or tx.get("category_id") in hidden:
+            continue
+        if not (_matches_person(tx.get("person_id"), person) and _matches_account(tx.get("account_id"), account)):
+            continue
+        day = min(31, max(1, int(tx["date"][8:10])))
+        by_month[tx["date"][:7]][day - 1] += tx["amount"]
+    current = month_key(today.year, today.month)
+    previous = sorted((k for k in by_month if k < current), reverse=True)[:PACE_MONTHS]
+    if not previous:
+        return None
+
+    def _cum(days: list[float]) -> list[float]:
+        out, run = [], 0.0
+        for v in days:
+            run += v
+            out.append(run)
+        return out
+
+    typical = [sum(col) / len(previous) for col in zip(*(_cum(by_month[k]) for k in previous))]
+    now = _cum(by_month.get(current, [0.0] * 31))[: today.day]
+    return {
+        "month": today.month,
+        "day": today.day,
+        "days": _days_in_month(today.year, today.month),
+        "current": now,
+        "typical": typical,
+        "months_used": len(previous),
+    }
+
+
+def _days_in_month(year: int, month: int) -> int:
+    nxt = date(year + 1, 1, 1) if month == 12 else date(year, month + 1, 1)
+    return (nxt - date(year, month, 1)).days
 
 
 def _current_month(data: dict, year: int, today: date, months_total: list, person: Any, account: Any) -> dict | None:

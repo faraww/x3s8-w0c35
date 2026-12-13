@@ -359,3 +359,25 @@ def test_persons_breakdown_independent_of_person_filter():
         assert rows[8]["months"][2] == 2500 and rows[8]["singles"] == 2500
         assert rows[7]["categories"][0]["id"] == 2 and rows[7]["prev_total"] == 60000
         assert abs(sum(r["share"] for r in res["persons"]) - 1) < 1e-9
+
+
+def test_upcoming_reserve_and_pace():
+    d = data(
+        [item(id=1), item(id=2, interval=12, start_month=8, amounts=[["2025-01", 60000]]),
+         item(id=3, interval=3, start_month=1, amounts=[["2025-01", 3000]])],
+        transactions=[
+            {"id": 1, "date": "2026-05-03", "amount": 1000, "type": "expense", "category_id": 2, "item_id": None, "person_id": None, "account_id": 1},
+            {"id": 2, "date": "2026-05-20", "amount": 3000, "type": "expense", "category_id": 2, "item_id": None, "person_id": None, "account_id": 1},
+            {"id": 3, "date": "2026-06-02", "amount": 500, "type": "expense", "category_id": 2, "item_id": None, "person_id": None, "account_id": 1},
+        ],
+    )
+    res = A.analyse(d, 2026, A.MODE_DUE, TODAY)
+    up = res["upcoming"]
+    assert up["months"][0] == "2026-06" and len(up["months"]) == 6
+    assert [(r["id"], r["month"]) for r in up["items"]] == [(3, "2026-07"), (2, "2026-08"), (3, "2026-10")]
+    assert up["reserve"] == 60000 / 12 + 3000 * 4 / 12
+    p = res["pace"]
+    assert p["day"] == 15 and p["days"] == 30 and p["months_used"] == 1
+    assert p["typical"][2] == 1000 and p["typical"][19] == 4000 and p["current"][-1] == 500
+    assert len(p["current"]) == 15
+    assert A.analyse(d, 2025, A.MODE_DUE, TODAY)["pace"] is None

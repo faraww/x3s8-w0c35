@@ -8,7 +8,7 @@ Monatliche Kosten erfassen und über das Jahr nach Bereichen auswerten, lokal in
 - **Betragsanpassung** direkt im Panel: neuer Betrag „gilt ab“ einem Monat (mit Historie) oder Korrektur
 - **Abweichende Monate** für Nachzahlungen, Gutschriften oder tatsächliche Werte
 - **Einzelausgaben** erfassen, auch per Service `ha_finance.ausgabe_erfassen` (Automationen, Assist)
-- **Jahresanalyse**: Jahressumme und Hochrechnung, Ø pro Monat, Fixkosten-Anteil, Monatsverlauf, Bereiche mit Vorjahresvergleich, Ausgaben nach Person (Ring, Bereiche je Person, Monatsverlauf je Person), Jahrestabelle mit CSV-Export, Kontenbilanz
+- **Jahresanalyse**: Jahressumme und Hochrechnung, Ø pro Monat, Fixkosten-Anteil, Monatsverlauf, Bereiche mit Vorjahresvergleich, Ausgaben nach Person (Ring, Bereiche je Person, Monatsverlauf je Person), Geldfluss-Bild (Einnahmen → Fix/Variabel/Übrig → Bereiche), Sparquote je Monat, Monats-Tempo (laufender Monat gegen üblichen Verlauf), große Zahlungen voraus mit monatlicher Rücklage, Jahrestabelle mit CSV-Export, Kontenbilanz
 - Zwei Zählweisen: **umgelegt** (jährliche Kosten auf 12 Monate verteilt) oder **nach Fälligkeit**
 - **Steuer**: Posten und Buchungen als „steuerlich relevant“ kennzeichnen, Ungeprüftes je Kalenderjahr durchgehen, Relevantes als CSV exportieren
 - **Kontoimport mit Dubletten-Prüfung** (Befehl `import_transactions`): jede Zeile wird gegen alles bisher Erfasste geprüft, auch gegen gelöschte Buchungen und archivierte Posten
