@@ -34,7 +34,6 @@ export const FlowCard = {
     const m = computed(() => s.month);
     const box = ref(null);
     const width = ref(800);
-    const hover = ref(null);
     let observer = null;
     onMounted(() => {
       observer = new ResizeObserver((e) => {
@@ -71,7 +70,28 @@ export const FlowCard = {
         { id: "variable", name: "Variabel", value: variable, color: "color-mix(in srgb, var(--haf-accent) 55%, var(--haf-card))" },
       ].filter((n) => n.value > 0);
       if (rest > 0) mid.push({ id: "saved", name: "Übrig", value: rest, color: "var(--haf-good)" });
-      return { left, mid, right, income, expenses, rest };
+      // Wohin das Übrige geht: Sparen/Anlagen (Bereiche außerhalb der Auswertung), sonst bleibt es auf den Konten
+      // (Saldo je Konto: Einnahmen + Umbuchungen − Ausgaben; etwa Privatkonten, deren Ausgaben nicht erfasst sind)
+      const sinks = [];
+      if (rest > 0) {
+        const out = a.value.outside || {};
+        const saved = Math.min(rest, Math.max(0, m.value ? (out.months || [])[m.value - 1] || 0 : out.expenses || 0));
+        if (saved > 0) sinks.push({ id: "s-outside", name: "Sparen & Anlagen", value: saved, color: "var(--haf-good)", sink: true });
+        const left2 = rest - saved;
+        const accs = (a.value.accounts || []).filter((x) => x.balance > 0.5);
+        const pos = accs.reduce((x, acc) => x + acc.balance, 0);
+        if (left2 > 0 && pos > 0) {
+          const shade = (i) => `color-mix(in srgb, var(--haf-good) ${70 - i * 12}%, var(--haf-card))`;
+          const list = accs.sort((x, y) => y.balance - x.balance).map((acc, i) => ({
+            id: "s-acc-" + acc.id, name: `bleibt auf ${acc.name}`, value: (left2 * acc.balance) / pos, color: shade(i), sink: true,
+          }));
+          sinks.push(...list.slice(0, 3));
+          if (list.length > 3) sinks.push({ id: "s-acc-rest", name: "bleibt auf weiteren Konten", value: list.slice(3).reduce((x, r) => x + r.value, 0), color: shade(3), sink: true });
+        } else if (left2 > 0) {
+          sinks.push({ id: "s-open", name: "nicht verplant", value: left2, color: "color-mix(in srgb, var(--haf-good) 40%, var(--haf-card))", sink: true });
+        }
+      }
+      return { left, mid, right: [...right, ...sinks], sinks, income, expenses, rest };
     });
 
     const layout = computed(() => {
@@ -112,27 +132,37 @@ export const FlowCard = {
         for (const dst of M) {
           const v = (src.value * dst.value) / midSum;
           const h = px(v);
-          links.push({ key: `${src.id}-${dst.id}`, from: src.id, to: dst.id, value: v,
-            path: ribbon(src.x + NODE_W, src.outY, dst.x, dst.inY, h), color: src.color });
+          links.push({ key: `${src.id}-${dst.id}`, from: src.id, to: dst.id, value: v, stage: 1,
+            geo: [src.x + NODE_W, src.outY, dst.x, dst.inY, h], color: src.color });
           src.outY += h;
           dst.inY += h;
         }
       }
-      // Mitte -> Bereiche: Fixkosten oben, Variabel darunter
+      // Mitte -> Bereiche: Fixkosten oben, Variabel darunter; Übrig -> Sparen bzw. Konten
       const midById = Object.fromEntries(M.map((n) => [n.id, n]));
+      if (midById.saved) {
+        for (const dst of R.filter((n) => n.sink)) {
+          const h = px(dst.value);
+          links.push({ key: `saved-${dst.id}`, from: "saved", to: dst.id, value: dst.value, stage: 2,
+            geo: [midById.saved.x + NODE_W, midById.saved.outY, dst.x, dst.inY, h], color: dst.color });
+          midById.saved.outY += h;
+          dst.inY += h;
+        }
+      }
       for (const part of ["fixed", "variable"]) {
         const src = midById[part];
         if (!src) continue;
-        for (const dst of R) {
+        for (const dst of R.filter((n) => !n.sink)) {
           const v = dst[part];
           if (!(v > 0)) continue;
           const h = px(v);
-          links.push({ key: `${part}-${dst.id}`, from: part, to: dst.id, value: v,
-            path: ribbon(src.x + NODE_W, src.outY, dst.x, dst.inY, h), color: dst.color || "var(--haf-neutral)" });
+          links.push({ key: `${part}-${dst.id}`, from: part, to: dst.id, value: v, stage: 2,
+            geo: [src.x + NODE_W, src.outY, dst.x, dst.inY, h], color: dst.color || "var(--haf-neutral)" });
           src.outY += h;
           dst.inY += h;
         }
       }
+      for (const l of links) l.path = ribbon(...l.geo);
       return { W, H: H + 2, L, M, R, links, narrow, labelL };
     });
 
@@ -140,10 +170,76 @@ export const FlowCard = {
       const md = model.value;
       return [...md.left, ...md.mid, ...md.right].find((n) => n.id === id)?.name || "";
     };
-    const linked = (l) => hover.value == null || l.from === hover.value || l.to === hover.value;
+    // Antippen eines Knotens oder Stroms verfolgt das Geld durch das ganze Bild: Ströme davor und danach werden
+    // anteilig hervorgehoben (Breite = der Teil, der zum gewählten Element gehört), darunter steht die Aufteilung.
+    // sel = { kind: 'node' | 'link', id }
+    const sel = ref(null);
+    const choose = (kind, id) => {
+      sel.value = sel.value && sel.value.kind === kind && sel.value.id === id ? null : { kind, id };
+    };
+    const trace = computed(() => {
+      const lay = layout.value;
+      if (!lay || !sel.value) return null;
+      const { kind, id } = sel.value;
+      const midVal = Object.fromEntries(lay.M.map((n) => [n.id, n.value || 1]));
+      const w = new Map(); // Strom -> Anteil 0..1
+      const s1 = lay.links.filter((l) => l.stage === 1);
+      const s2 = lay.links.filter((l) => l.stage === 2);
+      const through = {}; // Anteil je Mittelknoten, der zur Auswahl gehört (für die Ströme der anderen Seite)
+      let title = "";
+      if (kind === "link") {
+        const l = lay.links.find((x) => x.key === id);
+        if (!l) return null;
+        w.set(l.key, 1);
+        const midId = l.stage === 1 ? l.to : l.from;
+        through[midId] = l.value / midVal[midId];
+        for (const x of l.stage === 1 ? s2 : s1) if ((l.stage === 1 ? x.from : x.to) === midId) w.set(x.key, through[midId]);
+        title = `${nodeName(l.from)} → ${nodeName(l.to)}`;
+      } else if (lay.M.some((n) => n.id === id)) {
+        for (const x of lay.links) if (x.from === id || x.to === id) w.set(x.key, 1);
+        title = nodeName(id);
+      } else {
+        const left = lay.L.some((n) => n.id === id);
+        for (const x of left ? s1 : s2) {
+          if ((left ? x.from : x.to) !== id) continue;
+          w.set(x.key, 1);
+          const midId = left ? x.to : x.from;
+          through[midId] = (through[midId] || 0) + x.value / midVal[midId];
+        }
+        for (const x of left ? s2 : s1) {
+          const midId = left ? x.from : x.to;
+          if (through[midId]) w.set(x.key, Math.min(1, through[midId]));
+        }
+        title = nodeName(id);
+      }
+      const hot = lay.links.filter((l) => w.has(l.key)).map((l) => {
+        const f = w.get(l.key);
+        const [x0, y0, x1, y1, h] = l.geo;
+        return { ...l, f, part: l.value * f, hotPath: ribbon(x0, y0, x1, y1, Math.max(1, h * f)) };
+      });
+      const nodes = new Set(hot.flatMap((l) => [l.from, l.to]));
+      // Aufteilung: woher (linke Spalte) und wohin (rechte Spalte) der gewählte Teil geht
+      const sum = (list, key) => {
+        const out = new Map();
+        for (const l of list) out.set(l[key], (out.get(l[key]) || 0) + l.part);
+        return [...out].map(([nid, v]) => ({ id: String(nid), name: nodeName(nid), value: v })).sort((x, y) => y.value - x.value);
+      };
+      const isNode = (col) => kind === "node" && col.some((n) => n.id === id);
+      const from = isNode(lay.L) ? [] : sum(hot.filter((l) => l.stage === 1), "from");
+      const to = isNode(lay.R) ? [] : sum(hot.filter((l) => l.stage === 2), "to");
+      const total = hot.filter((l) => l.stage === 2).reduce((x, l) => x + l.part, 0) || hot.reduce((x, l) => x + l.part, 0);
+      return { title, hot, nodes, from, to, total };
+    });
+    // schmale Bildschirme: rechte Beschriftung kürzen ("bleibt auf" fällt weg)
+    const rLabel = (n) => {
+      if (!layout.value?.narrow) return n.name;
+      const t = n.name.replace(/^bleibt auf /, "→ ");
+      return t.length > 17 ? t.slice(0, 16) + "…" : t;
+    };
+    const nodeDim = (nid) => !!trace.value && !trace.value.nodes.has(nid);
     const periodLabel = computed(() => (m.value ? `${MONTHS_LONG[m.value - 1]} ${a.value.year}` : String(a.value?.year)));
     const share = (v) => (model.value?.income ? percent(v / model.value.income) : "");
-    return { box, a, m, model, layout, hover, linked, nodeName, periodLabel, share, euro0, NODE_W };
+    return { box, a, m, model, layout, sel, choose, trace, nodeDim, rLabel, nodeName, periodLabel, share, euro0, NODE_W };
   },
   template: `
   <section v-if="model" class="haf-card flow-card">
@@ -153,24 +249,35 @@ export const FlowCard = {
     </header>
     <div class="flow" ref="box">
       <svg v-if="layout" :viewBox="'0 0 ' + layout.W + ' ' + layout.H" :width="layout.W" :height="layout.H" role="img"
-           aria-label="Geldfluss von den Einnahmen zu den Bereichen" @mouseleave="hover = null">
-        <path v-for="l in layout.links" :key="l.key" :d="l.path" :fill="l.color" class="ribbon" :class="{ dim: !linked(l) }">
+           aria-label="Geldfluss von den Einnahmen zu den Bereichen">
+        <rect x="0" y="0" :width="layout.W" :height="layout.H" fill="transparent" @click="sel = null" />
+        <path v-for="l in layout.links" :key="l.key" :d="l.path" :fill="l.color" class="ribbon" :class="{ dim: !!trace }" @click="choose('link', l.key)">
           <title>{{ nodeName(l.from) }} → {{ nodeName(l.to) }}: {{ euro0(l.value) }}</title></path>
-        <g v-for="n in [...layout.L, ...layout.M, ...layout.R]" :key="n.id + n.x" @mouseenter="hover = n.id" @click="hover = hover === n.id ? null : n.id" class="node">
+        <path v-for="l in trace ? trace.hot : []" :key="'h' + l.key" :d="l.hotPath" :fill="l.color" class="ribbon hot" @click="choose('link', l.key)">
+          <title>{{ nodeName(l.from) }} → {{ nodeName(l.to) }}: {{ euro0(l.part) }}</title></path>
+        <g v-for="n in [...layout.L, ...layout.M, ...layout.R]" :key="n.id + n.x" @click="choose('node', n.id)" class="node" :class="{ dim: nodeDim(n.id), on: sel && sel.kind === 'node' && sel.id === n.id }">
           <rect :x="n.x" :y="n.y" :width="NODE_W" :height="n.h" rx="3" :fill="n.color || 'var(--haf-neutral)'" />
           <rect :x="n.x - 4" :y="n.y" :width="NODE_W + 8" :height="Math.max(n.h, 16)" fill="transparent" />
         </g>
         <g class="labels">
-          <text v-for="n in layout.L" :key="'l' + n.id" :x="layout.narrow ? n.x + NODE_W + 6 : n.x - 8" :y="n.y + n.h / 2"
+          <text v-for="n in layout.L" :key="'l' + n.id" :class="{ dim: nodeDim(n.id) }" :x="layout.narrow ? n.x + NODE_W + 6 : n.x - 8" :y="n.y + n.h / 2"
                 :text-anchor="layout.narrow ? 'start' : 'end'" dominant-baseline="middle">
             <tspan class="f-name">{{ n.name }}</tspan><tspan :x="layout.narrow ? n.x + NODE_W + 6 : n.x - 8" dy="1.2em" class="f-val">{{ euro0(n.value) }}</tspan></text>
-          <text v-for="n in layout.M" :key="'m' + n.id" :x="n.x + NODE_W + 6" :y="n.y + n.h / 2" dominant-baseline="middle" class="f-mid">
+          <text v-for="n in layout.M" :key="'m' + n.id" :x="n.x + NODE_W + 6" :y="n.y + n.h / 2" dominant-baseline="middle" class="f-mid" :class="{ dim: nodeDim(n.id) }">
             <tspan class="f-name">{{ n.name }}</tspan><tspan :x="n.x + NODE_W + 6" dy="1.2em" class="f-val">{{ euro0(n.value) }} · {{ share(n.value) }}</tspan></text>
-          <text v-for="n in layout.R" :key="'r' + n.id" :x="n.x + NODE_W + 8" :y="n.y + n.h / 2" dominant-baseline="middle">
-            <tspan class="f-name">{{ n.name }}</tspan><tspan :x="n.x + NODE_W + 8" dy="1.2em" class="f-val">{{ euro0(n.value) }}</tspan></text>
+          <text v-for="n in layout.R" :key="'r' + n.id" :class="{ dim: nodeDim(n.id) }" :x="n.x + NODE_W + 8" :y="n.y + n.h / 2" dominant-baseline="middle">
+            <tspan class="f-name">{{ rLabel(n) }}</tspan><tspan :x="n.x + NODE_W + 8" dy="1.2em" class="f-val">{{ euro0(n.value) }}</tspan></text>
         </g>
       </svg>
     </div>
-    <p class="muted small flow-hint">Breite = Betrag. Antippen hebt einen Weg hervor.<template v-if="!m && a.elapsed_months < 12 && a.basis !== 'actual'"> Restliche Monate erwartet.</template></p>
+    <div v-if="trace" class="flow-trace">
+      <div class="ft-head"><b>{{ trace.title }}</b><span class="num strong">{{ euro0(trace.total) }}</span>
+        <button class="btn text small-btn" @click="sel = null">Auswahl aufheben</button></div>
+      <div v-if="trace.from.length" class="ft-row"><span class="muted">kommt von</span>
+        <span v-for="r in trace.from" :key="'f' + r.id" class="chip">{{ r.name }} <b>{{ euro0(r.value) }}</b></span></div>
+      <div v-if="trace.to.length" class="ft-row"><span class="muted">geht an</span>
+        <span v-for="r in trace.to" :key="'t' + r.id" class="chip">{{ r.name }} <b>{{ euro0(r.value) }}</b></span></div>
+    </div>
+    <p class="muted small flow-hint">Breite = Betrag. Antippen eines Stroms oder Elements verfolgt das Geld bis zum Ende.<template v-if="model.sinks.some((x) => x.id.startsWith('s-acc'))"> „Bleibt auf …“: Geld, das auf dem Konto ankommt (Einnahmen, Umbuchungen), aber dort nicht als Ausgabe erfasst ist, z. B. weil Ausgaben vom Privatkonto fehlen.</template><template v-if="!m && a.elapsed_months < 12 && a.basis !== 'actual'"> Restliche Monate erwartet.</template></p>
   </section>`,
 };

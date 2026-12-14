@@ -164,6 +164,17 @@ export function createStore({ hass, kiosk }) {
   // Nachschlagen
   store.category = (id) => store.data?.categories.find((c) => c.id === id);
   store.personName = (id) => (id == null ? "Familie" : store.data?.persons.find((p) => p.id === id)?.name || "?");
+  // Farbe einer Person: eigene Farbe, sonst feste Palette nach Reihenfolge; Familie in der Akzentfarbe
+  const PERSON_PALETTE = ["#7FA3D1", "#D98C7A", "#B58FD1", "#8DB596", "#D1B36F", "#6FB7C4"];
+  store.personColor = (id) => {
+    if (id == null || id === "family") return "var(--haf-accent)";
+    const list = store.data?.persons || [];
+    const p = list.find((x) => x.id === id);
+    if (p?.color) return p.color;
+    const uncolored = list.filter((x) => !x.color);
+    const i = uncolored.findIndex((x) => x.id === id);
+    return PERSON_PALETTE[(i < 0 ? list.length : i) % PERSON_PALETTE.length];
+  };
   store.isCashAccount = (id) => !!store.data?.accounts.some((a) => a.id === id && a.kind === "cash");
   store.accountName = (id) => (id == null ? "–" : store.data?.accounts.find((a) => a.id === id)?.name || "?");
 

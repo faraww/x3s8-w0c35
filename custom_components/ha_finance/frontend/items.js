@@ -27,11 +27,15 @@ export const ItemList = {
         : s.itemFilter === "never_booked" ? "nie gebucht (Plan ohne passende Buchung)" : ""
     );
 
-    const groups = computed(() => {
+    // Trennung nach Person: Gruppierung (Bereich oder Person) und Filter auf eine Person, je Gerät gemerkt
+    const groupBy = remember("haf-items-group", "category"); // category | person
+    const personFilter = ref(null); // null = alle, "family" = Familie, sonst Personen-Id
+    const personKey = (it) => (it.person_id == null ? "family" : it.person_id);
+    const baseItems = computed(() => {
       const d = s.data;
       if (!d) return [];
       const q = query.value.trim().toLowerCase();
-      const items = d.items.filter((it) => {
+      return d.items.filter((it) => {
         if (it.type !== type.value) return false;
         if (!showInactive.value && !it.active) return false;
         if (q && !it.name.toLowerCase().includes(q) && !(it.note || "").toLowerCase().includes(q)) return false;
@@ -40,6 +44,39 @@ export const ItemList = {
         if (s.itemFilter === "never_booked" && !((s.analysis && s.analysis.hints.never_booked) || []).includes(it.id)) return false;
         return true;
       });
+    });
+    // Personen mit Summe je Monat (aktive Posten), für die Auswahl oben
+    const personChips = computed(() => {
+      const list = [{ key: "family", name: "Familie" }, ...(s.data?.persons || []).map((p) => ({ key: p.id, name: p.name }))];
+      return list.map((p) => {
+        const items = baseItems.value.filter((it) => personKey(it) === p.key);
+        return { ...p, color: s.personColor(p.key), count: items.length,
+          monthly: items.filter((it) => it.active).reduce((x, it) => x + monthlyEquivalent(it, nowKey), 0) };
+      }).filter((p) => p.count || p.key === personFilter.value);
+    });
+    const chipsTotal = computed(() => personChips.value.reduce((x, p) => x + p.monthly, 0));
+    const pickPerson = (key) => {
+      personFilter.value = personFilter.value === key ? null : key;
+    };
+
+    const groups = computed(() => {
+      const d = s.data;
+      if (!d) return [];
+      const q = query.value.trim().toLowerCase();
+      const items = baseItems.value.filter((it) => personFilter.value == null || personKey(it) === personFilter.value);
+      const sum = (list) => list.filter((it) => it.active).reduce((x, it) => x + monthlyEquivalent(it, nowKey), 0);
+      if (groupBy.value === "person") {
+        const order = (it) => {
+          const c = s.category(it.category_id);
+          return `${String(c ? c.sort ?? 0 : 999).padStart(4, "0")}|${c?.name || ""}|${it.name}`;
+        };
+        return [{ key: "family", name: "Familie" }, ...d.persons.map((p) => ({ key: p.id, name: p.name }))]
+          .map((p) => {
+            const list = items.filter((it) => personKey(it) === p.key).sort((x, y) => order(x).localeCompare(order(y)));
+            return { id: "p" + p.key, name: p.name, color: s.personColor(p.key), person: true, items: list, monthly: sum(list) };
+          })
+          .filter((g) => g.items.length);
+      }
       if (type.value !== "expense") {
         return items.length ? [{ id: "all", name: TYPES.find((t) => t.value === type.value).label, color: null, items, monthly: items.reduce((x, it) => x + monthlyEquivalent(it, nowKey), 0) }] : [];
       }
@@ -49,12 +86,12 @@ export const ItemList = {
           const list = items.filter((it) => (it.category_id ?? null) === c.id);
           return { ...c, items: list, monthly: list.reduce((x, it) => x + monthlyEquivalent(it, nowKey), 0) };
         })
-        .filter((g) => g.items.length || (g.id !== null && !q && !s.itemFilter));
+        .filter((g) => g.items.length || (g.id !== null && !q && !s.itemFilter && personFilter.value == null));
     });
 
     // eingeklappte Bereiche (je Gerät gemerkt); bei Suche oder Filter ist alles offen
     const closed = remember("haf-items-closed", []);
-    const isOpen = (g) => !!query.value.trim() || !!s.itemFilter || !closed.value.includes(String(g.id));
+    const isOpen = (g) => !!query.value.trim() || !!s.itemFilter || personFilter.value != null || !closed.value.includes(String(g.id));
     const toggleGroup = (g) => {
       const key = String(g.id);
       closed.value = closed.value.includes(key) ? closed.value.filter((k) => k !== key) : [...closed.value, key];
@@ -121,6 +158,7 @@ export const ItemList = {
     return {
       s, TYPES, type, query, showInactive, groups, quick, startQuick, saveQuick, newItem, historyHint,
       filterLabel, amountAt, nowKey, euro, intervalLabel, monthlyEquivalent,
+      groupBy, personFilter, personChips, chipsTotal, pickPerson,
       isOpen, toggleGroup, toggleAll, allClosed, dueOpen, dueMissing, dueChoices, setDue, txOpen,
     };
   },
@@ -132,14 +170,25 @@ export const ItemList = {
       </div>
       <input class="search" type="search" v-model="query" placeholder="Suchen …" />
       <label class="check"><input type="checkbox" v-model="showInactive" /> archivierte</label>
-      <button v-if="type === 'expense'" class="btn text" @click="toggleAll">{{ allClosed ? 'Alle aufklappen' : 'Alle zuklappen' }}</button>
+      <div class="seg small" title="Gruppieren nach">
+        <button :class="{ on: groupBy === 'category' }" @click="groupBy = 'category'">nach Bereich</button>
+        <button :class="{ on: groupBy === 'person' }" @click="groupBy = 'person'">nach Person</button>
+      </div>
+      <button v-if="type === 'expense' || groupBy === 'person'" class="btn text" @click="toggleAll">{{ allClosed ? 'Alle aufklappen' : 'Alle zuklappen' }}</button>
       <button class="btn primary" @click="newItem(null)"><ha-icon icon="mdi:plus"></ha-icon>Posten</button>
+    </div>
+    <div v-if="personChips.length > 1 || personFilter != null" class="person-chips">
+      <button v-for="p in personChips" :key="String(p.key)" class="person-chip" :class="{ on: personFilter === p.key, off: personFilter != null && personFilter !== p.key }" @click="pickPerson(p.key)">
+        <span class="pc-top"><span class="dot" :style="{ background: p.color }"></span>{{ p.name }}<span class="muted count">{{ p.count }}</span></span>
+        <span class="pc-val">{{ euro(p.monthly) }}<span class="muted">/M</span></span>
+        <span class="pc-bar"><span :style="{ width: (chipsTotal ? 100 * p.monthly / chipsTotal : 0) + '%', background: p.color }"></span></span>
+      </button>
     </div>
     <div v-if="filterLabel" class="haf-filter">Filter: {{ filterLabel }} <button class="btn text" @click="s.itemFilter = null">aufheben</button></div>
 
     <section v-for="g in groups" :key="String(g.id)" class="haf-card">
       <header class="fold" :class="{ shut: !isOpen(g) }" @click="toggleGroup(g)">
-        <h2><ha-icon :icon="isOpen(g) ? 'mdi:chevron-down' : 'mdi:chevron-right'"></ha-icon><span v-if="type === 'expense'" class="dot" :style="{ background: g.color || 'var(--haf-neutral)' }"></span>{{ g.name }}
+        <h2><ha-icon :icon="isOpen(g) ? 'mdi:chevron-down' : 'mdi:chevron-right'"></ha-icon><span v-if="type === 'expense' || g.person" class="dot" :style="{ background: g.color || 'var(--haf-neutral)' }"></span>{{ g.name }}
           <span class="muted count">{{ g.items.length }}</span></h2>
         <span class="muted">Ø {{ euro(g.monthly) }}/Monat</span>
       </header>
@@ -147,6 +196,7 @@ export const ItemList = {
       <div v-for="it in g.items" :key="it.id" class="post" :class="{ inactive: !it.active }">
         <div class="post-main" @click="s.editor = { item: it }">
           <div class="post-name">{{ it.name }}
+            <span v-if="g.person && it.type === 'expense'" class="tag cat-tag"><span class="dot" :style="{ background: s.category(it.category_id)?.color || 'var(--haf-neutral)' }"></span>{{ s.category(it.category_id)?.name || 'Ohne Bereich' }}</span>
             <span v-if="it.kind === 'variable'" class="tag soft">{{ it.irregular ? 'unregelmäßig' : 'variabel' }}</span>
             <span v-if="it.kind === 'cash'" class="tag soft">Abhebungen</span>
             <span v-if="s.isCashAccount(it.account_id)" class="tag cash">bar</span>
@@ -154,7 +204,7 @@ export const ItemList = {
             <span v-if="it.tax === 1" class="tag tax" title="steuerlich relevant">Steuer</span>
           </div>
           <div class="post-meta">
-            <span>{{ s.personName(it.person_id) }}</span> ·
+            <span class="post-person"><span class="dot" :style="{ background: s.personColor(it.person_id) }"></span>{{ s.personName(it.person_id) }}</span> ·
             <span>{{ s.accountName(it.account_id) }}<template v-if="it.type === 'transfer'"> → {{ s.accountName(it.target_account_id) }}</template></span> ·
             <span :class="{ warn: dueMissing(it) }">{{ intervalLabel(it) }}</span>
             <span v-if="historyHint(it)" class="next"> · {{ historyHint(it) }}</span>
@@ -192,7 +242,7 @@ export const ItemList = {
         </div>
         <ItemTx v-if="txOpen === it.id" :store="s" :item="it" />
       </div>
-      <button v-if="type === 'expense' && g.id !== null" class="btn text add" @click="newItem(g.id)"><ha-icon icon="mdi:plus"></ha-icon>Posten in {{ g.name }}</button>
+      <button v-if="type === 'expense' && g.id !== null && !g.person" class="btn text add" @click="newItem(g.id)"><ha-icon icon="mdi:plus"></ha-icon>Posten in {{ g.name }}</button>
       </template>
     </section>
     <p v-if="!groups.length" class="muted">Keine Posten gefunden.</p>
