@@ -57,7 +57,8 @@ export const Overview = {
       const i = m.value - 1;
       const exp = t.value.months[i];
       const inc = t.value.income_months[i];
-      return { exp, inc, rest: inc - exp, prev: i > 0 ? t.value.months[i - 1] : null, avg: t.value.avg_month, future: i >= a.value.elapsed_months };
+      const net = ((t.value.transfers_in_months || [])[i] || 0) - ((t.value.transfers_out_months || [])[i] || 0);
+      return { exp, inc, rest: inc - exp + net, prev: i > 0 ? t.value.months[i - 1] : null, avg: t.value.avg_month, future: i >= a.value.elapsed_months };
     });
 
     const focus = computed(() =>

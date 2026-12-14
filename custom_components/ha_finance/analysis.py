@@ -337,13 +337,18 @@ def _year_values(
 
     singles: list[dict] = []
     outside = {"expenses": 0, "income": 0, "count": 0, "months": [0.0] * 12}
+    outside_cats: dict[Any, dict] = {}
     for tx in transactions:
         y, m = _parse_month(tx["date"])
         if y == year and tx.get("category_id") in excluded:
-            # außerhalb der Auswertung (z. B. Anlagen): nur als Merkposten
+            # außerhalb der Auswertung (z. B. Anlagen): nur als Merkposten, mit Personen- und Kontofilter
+            if not (_matches_person(tx.get("person_id"), person) and _matches_account(tx.get("account_id"), account)):
+                continue
             outside["income" if tx.get("type") == TYPE_INCOME else "expenses"] += tx["amount"]
             if tx.get("type") != TYPE_INCOME:
                 outside["months"][m - 1] += tx["amount"]
+            cat = outside_cats.setdefault(tx.get("category_id"), {"id": tx.get("category_id"), "months": [0.0] * 12, "income_months": [0.0] * 12})
+            cat["income_months" if tx.get("type") == TYPE_INCOME else "months"][m - 1] += tx["amount"]
             outside["count"] += 1
             continue
         if y == year and not is_linked_actual(tx, item_by_id):
@@ -360,6 +365,7 @@ def _year_values(
 
     expense_items: dict[int, dict] = {}
     income_items: dict[int, dict] = {}
+    transfers: list[dict] = []
     account_rows: dict[Any, dict] = defaultdict(
         lambda: {"income": 0.0, "transfers_in": 0.0, "transfers_out": 0.0, "expenses": 0.0}
     )
@@ -378,6 +384,11 @@ def _year_values(
         if item_type == TYPE_TRANSFER:
             account_rows[item.get("account_id")]["transfers_out"] += total
             account_rows[item.get("target_account_id")]["transfers_in"] += total
+            if total:
+                transfers.append({
+                    "id": item["id"], "name": item.get("name", ""), "from": item.get("account_id"),
+                    "to": item.get("target_account_id"), "months": values, "total": total,
+                })
             continue
         if item_type == TYPE_INCOME:
             account_rows[item.get("account_id")]["income"] += total
@@ -428,7 +439,8 @@ def _year_values(
         "income_items": income_items,
         "singles": single_rows,
         "accounts": dict(account_rows),
-        "outside": outside,
+        "outside": {**outside, "categories": list(outside_cats.values())},
+        "transfers": transfers,
     }
 
 
@@ -581,6 +593,18 @@ def analyse(
     variable_year = sum(c["variable"] for c in cat_rows.values())
     income_year = sum(income_months)
     prev_year = sum(c["prev_total"] for c in cat_rows.values())
+    # Mit Kontofilter zählen Umbuchungen von/zu anderen Konten in den Saldo (sonst steht das Weitergeleitete als "übrig" da)
+    transfers_in = [0.0] * 12
+    transfers_out = [0.0] * 12
+    if account is not None:
+        for tr in values["transfers"]:
+            if tr["to"] == account and tr["from"] != account:
+                for i, v in enumerate(tr["months"]):
+                    transfers_in[i] += v
+            elif tr["from"] == account and tr["to"] != account:
+                for i, v in enumerate(tr["months"]):
+                    transfers_out[i] += v
+    transfer_net = sum(transfers_in) - sum(transfers_out)
 
     for cat in cat_rows.values():
         cat["share"] = cat["total"] / expenses_year if expenses_year else 0.0
@@ -634,7 +658,9 @@ def analyse(
             "fixed_year": fixed_year,
             "variable_year": variable_year,
             "income_year": income_year,
-            "balance_year": income_year - expenses_year,
+            "balance_year": income_year - expenses_year + transfer_net,
+            "transfers_in_months": transfers_in,
+            "transfers_out_months": transfers_out,
             "prev_expenses_year": prev_year,
             # False: das Vorjahr besteht nur aus Planwerten (kein echter Vergleich)
             "prev_has_actuals": bool(prev["singles"]) or any(
@@ -647,6 +673,10 @@ def analyse(
         "categories": result_categories,
         "persons": persons,
         "incomes": _income_rows(values),
+        "transfers": [
+            t for t in values["transfers"]
+            if account is not None and (t["from"] == account) != (t["to"] == account)
+        ],
         "upcoming": upcoming(data, today, person, account),
         "pace": pace(data, year, today, person, account),
         "accounts": accounts,
