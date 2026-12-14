@@ -58,40 +58,71 @@ export const FlowCard = {
       const fixed = right.reduce((x, c) => x + c.fixed, 0);
       const variable = right.reduce((x, c) => x + c.variable, 0);
       const expenses = fixed + variable;
-      const sources = fold((a.value.incomes || []).map((r) => ({ id: r.id, name: r.name, value: pick(r.months, r.total) })),
-        MAX_SOURCES, "Weitere", null);
+      const sum = (arr) => (arr || []).reduce((x, v) => x + v, 0);
+      const pickArr = (arr) => (m.value ? (arr || [])[m.value - 1] || 0 : sum(arr));
+      const acc = s.account; // Kontofilter: Umbuchungen von/zu anderen Konten zählen mit
+      // Bereiche außerhalb der Auswertung (Anlagen, Sparen): nur der Saldo zählt (Kauf und Verkauf heben sich auf)
+      const outside = (a.value.outside?.categories || []).map((c) => {
+        const cat = s.category(c.id);
+        return { id: "o-" + c.id, name: cat?.name || "Ohne Bereich", net: pickArr(c.months) - pickArr(c.income_months) };
+      }).filter((c) => Math.abs(c.net) >= 100);
+      const transfers = (a.value.transfers || []).map((tr) => ({ ...tr, value: pickArr(tr.months) })).filter((tr) => tr.value > 0);
+      const tin = transfers.filter((tr) => tr.to === acc);
+      const tout = transfers.filter((tr) => tr.from === acc);
+      const group = (list, key, prefix) => {
+        const out = new Map();
+        // Ausgleich eigener Konten (z. B. Kreditkartenabrechnung) trägt den Namen des Bereichs
+        for (const tr of list) {
+          const id = tr[key] ?? tr.id;
+          const name = tr[key] == null && tr.label ? tr.label : `${prefix === "tin" ? "Umbuchung von" : "Umbuchung an"} ${s.accountName(tr[key])}`;
+          const cur = out.get(id) || { id: `${prefix}-${id}`, name, value: 0 };
+          cur.value += tr.value;
+          out.set(id, cur);
+        }
+        return [...out.values()];
+      };
+      const sources = fold([
+        ...(a.value.incomes || []).map((r) => ({ id: r.id, name: r.name, value: pick(r.months, r.total) })),
+        ...group(tin, "from", "tin"),
+        ...outside.filter((c) => c.net < 0).map((c) => ({ id: c.id, name: `aus ${c.name}`, value: -c.net })),
+      ], MAX_SOURCES, "Weitere", null);
       const income = sources.reduce((x, r) => x + r.value, 0);
       if (expenses <= 0 && income <= 0) return null;
-      const rest = income - expenses;
+      // Was nach den Ausgaben bleibt, fließt weiter: in Anlagen/Sparen (Saldo), per Umbuchung an andere Konten, Rest bleibt
+      const onward = [
+        ...outside.filter((c) => c.net > 0).map((c) => ({ id: c.id, name: c.name, value: c.net, color: "var(--haf-good)", sink: true })),
+        ...group(tout, "to", "tout").map((x) => ({ ...x, color: "color-mix(in srgb, var(--haf-text2) 70%, var(--haf-card))", sink: true })),
+      ];
+      const onwardSum = onward.reduce((x, n) => x + n.value, 0);
+      const rest = income - expenses - onwardSum; // bleibt wirklich übrig
       const left = sources.map((r, i) => ({ ...r, color: `color-mix(in srgb, var(--haf-good) ${100 - i * 15}%, var(--haf-card))` }));
       if (rest < 0) left.push({ id: "deficit", name: "Fehlbetrag", value: -rest, color: "var(--haf-critical)" });
       const mid = [
         { id: "fixed", name: "Fixkosten", value: fixed, color: "color-mix(in srgb, var(--haf-accent) 90%, var(--haf-card))" },
         { id: "variable", name: "Variabel", value: variable, color: "color-mix(in srgb, var(--haf-accent) 55%, var(--haf-card))" },
       ].filter((n) => n.value > 0);
-      if (rest > 0) mid.push({ id: "saved", name: "Übrig", value: rest, color: "var(--haf-good)" });
-      // Wohin das Übrige geht: Sparen/Anlagen (Bereiche außerhalb der Auswertung), sonst bleibt es auf den Konten
-      // (Saldo je Konto: Einnahmen + Umbuchungen − Ausgaben; etwa Privatkonten, deren Ausgaben nicht erfasst sind)
-      const sinks = [];
+      const midRest = onwardSum + Math.max(0, rest);
+      if (midRest > 0) mid.push({ id: "saved", name: onwardSum > 0 ? "Weiter & übrig" : "Übrig", value: midRest, color: "var(--haf-good)" });
+      const sinks = [...onward];
       if (rest > 0) {
-        const out = a.value.outside || {};
-        const saved = Math.min(rest, Math.max(0, m.value ? (out.months || [])[m.value - 1] || 0 : out.expenses || 0));
-        if (saved > 0) sinks.push({ id: "s-outside", name: "Sparen & Anlagen", value: saved, color: "var(--haf-good)", sink: true });
-        const left2 = rest - saved;
-        const accs = (a.value.accounts || []).filter((x) => x.balance > 0.5);
-        const pos = accs.reduce((x, acc) => x + acc.balance, 0);
-        if (left2 > 0 && pos > 0) {
-          const shade = (i) => `color-mix(in srgb, var(--haf-good) ${70 - i * 12}%, var(--haf-card))`;
-          const list = accs.sort((x, y) => y.balance - x.balance).map((acc, i) => ({
-            id: "s-acc-" + acc.id, name: `bleibt auf ${acc.name}`, value: (left2 * acc.balance) / pos, color: shade(i), sink: true,
+        // Rest bleibt auf den Konten: mit Kontofilter auf diesem Konto, sonst nach positivem Saldo der Konten verteilt
+        // (Saldo je Konto: Einnahmen + Umbuchungen − Ausgaben; etwa Privatkonten, deren Ausgaben nicht erfasst sind)
+        const shade = (i) => `color-mix(in srgb, var(--haf-good) ${70 - i * 12}%, var(--haf-card))`;
+        const accs = acc != null ? [] : (a.value.accounts || []).filter((x) => x.balance > 0.5);
+        const pos = accs.reduce((x, r) => x + r.balance, 0);
+        if (acc != null) {
+          sinks.push({ id: "s-acc-" + acc, name: `bleibt auf ${s.accountName(acc)}`, value: rest, color: shade(0), sink: true });
+        } else if (pos > 0) {
+          const list = accs.sort((x, y) => y.balance - x.balance).map((r, i) => ({
+            id: "s-acc-" + r.id, name: `bleibt auf ${r.name}`, value: (rest * r.balance) / pos, color: shade(i), sink: true,
           }));
           sinks.push(...list.slice(0, 3));
           if (list.length > 3) sinks.push({ id: "s-acc-rest", name: "bleibt auf weiteren Konten", value: list.slice(3).reduce((x, r) => x + r.value, 0), color: shade(3), sink: true });
-        } else if (left2 > 0) {
-          sinks.push({ id: "s-open", name: "nicht verplant", value: left2, color: "color-mix(in srgb, var(--haf-good) 40%, var(--haf-card))", sink: true });
+        } else {
+          sinks.push({ id: "s-open", name: "bleibt übrig", value: rest, color: "color-mix(in srgb, var(--haf-good) 40%, var(--haf-card))", sink: true });
         }
       }
-      return { left, mid, right: [...right, ...sinks], sinks, income, expenses, rest };
+      return { left, mid, right: [...right, ...sinks], sinks, income, expenses, rest, onwardSum };
     });
 
     const layout = computed(() => {
@@ -239,12 +270,13 @@ export const FlowCard = {
     const nodeDim = (nid) => !!trace.value && !trace.value.nodes.has(nid);
     const periodLabel = computed(() => (m.value ? `${MONTHS_LONG[m.value - 1]} ${a.value.year}` : String(a.value?.year)));
     const share = (v) => (model.value?.income ? percent(v / model.value.income) : "");
-    return { box, a, m, model, layout, sel, choose, trace, nodeDim, rLabel, nodeName, periodLabel, share, euro0, NODE_W };
+    return { s, box, a, m, model, layout, sel, choose, trace, nodeDim, rLabel, nodeName, periodLabel, share, euro0, NODE_W };
   },
   template: `
   <section v-if="model" class="haf-card flow-card">
     <header><h2>Wohin das Geld geht <span class="muted count">{{ periodLabel }}</span></h2>
-      <span class="muted small">Einnahmen {{ euro0(model.income) }} · Ausgaben {{ euro0(model.expenses) }} ·
+      <span class="muted small">{{ s.account != null ? 'Zufluss' : 'Einnahmen' }} {{ euro0(model.income) }} · Ausgaben {{ euro0(model.expenses) }} ·
+        <template v-if="model.onwardSum"> · weiter {{ euro0(model.onwardSum) }}</template> ·
         <b :class="model.rest < 0 ? 'negative' : 'income'">{{ model.rest < 0 ? 'Fehlbetrag' : 'übrig' }} {{ euro0(Math.abs(model.rest)) }}</b></span>
     </header>
     <div class="flow" ref="box">

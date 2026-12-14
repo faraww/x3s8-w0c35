@@ -144,7 +144,11 @@ export const SettingsView = {
         <input type="color" :value="c.color || '#9c9c9c'" @change="saveCat({ ...c, color: $event.target.value })" aria-label="Farbe" />
         <input :value="c.name" @change="saveCat({ ...c, name: $event.target.value })" aria-label="Name" />
         <input class="icon-input" :value="c.icon || ''" placeholder="mdi:…" @change="saveCat({ ...c, icon: $event.target.value })" aria-label="Symbol" />
-        <label class="check small" title="Zählt nicht in Auswertung und Prognose, z. B. Anlagen"><input type="checkbox" :checked="!!c.excluded" @change="saveCat({ ...c, excluded: $event.target.checked })" />nicht auswerten</label>
+        <select :value="c.excluded || 0" @change="saveCat({ ...c, excluded: +$event.target.value })" aria-label="Auswertung" title="Nicht auswerten: zählt nicht als Ausgabe, z. B. Anlagen. Ausgleich: Geld wandert nur zwischen eigenen Konten, z. B. Kreditkartenabrechnung">
+          <option :value="0">auswerten</option>
+          <option :value="1">nicht auswerten</option>
+          <option :value="2">Ausgleich eigener Konten</option>
+        </select>
         <button class="btn icon" :disabled="i === 0" @click="moveCat(c, -1)" aria-label="nach oben"><ha-icon icon="mdi:arrow-up"></ha-icon></button>
         <button class="btn icon" :disabled="i === s.data.categories.length - 1" @click="moveCat(c, 1)" aria-label="nach unten"><ha-icon icon="mdi:arrow-down"></ha-icon></button>
         <button v-if="confirmDelete !== 'c' + c.id" class="btn icon" @click="confirmDelete = 'c' + c.id" aria-label="Löschen"><ha-icon icon="mdi:delete-outline"></ha-icon></button>

@@ -508,7 +508,10 @@ def test_excluded_category_and_import_lines(core, storage):
     run = core.dispatch("import_runs", {}, TRUSTED)[-1]
     assert run["account_id"] == acc and run["last_date"] == "2026-03-05" and run["imported"] == 4
     res = analysis.analyse(storage.snapshot(), 2026, analysis.MODE_DUE, date(2026, 6, 15))
-    assert res["outside"] == {"expenses": 50000000, "income": 50100000, "count": 2, "months": [0, 0, 50000000] + [0] * 9}
+    out = res["outside"]
+    assert (out["expenses"], out["income"], out["count"]) == (50000000, 50100000, 2)
+    assert out["months"] == [0, 0, 50000000] + [0] * 9
+    assert out["categories"] == [{"id": anlagen, "months": [0, 0, 50000000] + [0] * 9, "income_months": [0, 0, 50100000] + [0] * 9}]
     assert all(c["name"] != "Anlagen" for c in res["categories"])
     assert res["totals"]["months"][2] == 4250 + 1999 and res["totals"]["income_months"][2] == 0
 

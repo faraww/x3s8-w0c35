@@ -381,3 +381,72 @@ def test_upcoming_reserve_and_pace():
     assert p["typical"][2] == 1000 and p["typical"][19] == 4000 and p["current"][-1] == 500
     assert len(p["current"]) == 15
     assert A.analyse(d, 2025, A.MODE_DUE, TODAY)["pace"] is None
+
+
+def test_account_filter_counts_transfers_and_outside_per_account():
+    d = data(
+        [item(id=1, type="income", account_id=2, amounts=[["2025-01", 300000]]),
+         item(id=2, type="transfer", account_id=2, target_account_id=1, amounts=[["2025-01", 200000]]),
+         item(id=3, account_id=2, amounts=[["2025-01", 50000]])],
+        transactions=[
+            {"id": 1, "date": "2026-03-02", "amount": 100000, "type": "expense", "category_id": 9, "item_id": None, "person_id": None, "account_id": 2},
+            {"id": 2, "date": "2026-03-20", "amount": 95000, "type": "income", "category_id": 9, "item_id": None, "person_id": None, "account_id": 2},
+            {"id": 3, "date": "2026-04-02", "amount": 70000, "type": "expense", "category_id": 9, "item_id": None, "person_id": None, "account_id": 1},
+        ],
+        categories=[{"id": 1, "name": "Wohnen", "color": "#000000", "sort": 0},
+                    {"id": 9, "name": "Anlagen", "color": "#999999", "sort": 9, "excluded": True}],
+    )
+    res = A.analyse(d, 2026, A.MODE_DUE, TODAY, account=2)
+    t = res["totals"]
+    assert t["transfers_out_months"] == [200000] * 12 and t["transfers_in_months"] == [0] * 12
+    assert t["balance_year"] == 12 * (300000 - 200000 - 50000)
+    assert [x["id"] for x in res["transfers"]] == [2]
+    # nur Konto 2: Kauf und Verkauf heben sich fast auf, Konto 1 zählt nicht
+    assert res["outside"]["expenses"] == 100000 and res["outside"]["income"] == 95000
+    assert res["outside"]["categories"][0]["months"][2] == 100000
+    everyone = A.analyse(d, 2026, A.MODE_DUE, TODAY)
+    assert everyone["transfers"] == [] and everyone["totals"]["transfers_out_months"] == [0] * 12
+    assert everyone["outside"]["expenses"] == 170000
+
+
+def test_card_settlement_counts_as_internal_transfer_and_transfers_in_actual_basis():
+    d = data(
+        [item(id=1, type="income", account_id=2, amounts=[["2025-01", 300000]]),
+         item(id=2, type="transfer", account_id=2, target_account_id=1, amounts=[["2025-01", 150000]])],
+        transactions=[
+            {"id": 1, "date": "2026-03-02", "amount": 300000, "type": "income", "category_id": None, "item_id": 1, "person_id": None, "account_id": 2},
+            {"id": 2, "date": "2026-03-31", "amount": 40000, "type": "expense", "category_id": 11, "item_id": None, "person_id": None, "account_id": 2},
+        ],
+        categories=[{"id": 1, "name": "Wohnen", "color": "#000000", "sort": 0},
+                    {"id": 11, "name": "Kreditkarten-Ausgleich", "color": "#999999", "sort": 9, "excluded": 2}],
+    )
+    res = A.analyse(d, 2026, A.MODE_DUE, TODAY, account=2, basis=A.BASIS_ACTUAL)
+    t = res["totals"]
+    # Umbuchung zählt trotz Ist-Basis (der Import legt keine an), nur bis zum laufenden Monat
+    assert t["transfers_out_months"][2] == 150000 + 40000
+    assert t["transfers_out_months"][TODAY.month] == 0
+    assert {x["id"] for x in res["transfers"]} == {2, "c11"}
+    card = next(x for x in res["transfers"] if x["id"] == "c11")
+    assert card["label"] == "Kreditkarten-Ausgleich" and card["from"] == 2 and card["to"] is None
+    # nicht unter "außerhalb" (Sparen) und ohne Kontofilter unsichtbar
+    assert res["outside"]["expenses"] == 0
+    everyone = A.analyse(d, 2026, A.MODE_DUE, TODAY, basis=A.BASIS_ACTUAL)
+    assert everyone["transfers"] == [] and everyone["outside"]["expenses"] == 0
+    acc = next(a for a in everyone["accounts"] if a["id"] == 2)
+    assert acc["transfers_out"] > 0
+
+
+def test_account_filter_follows_booking_account_not_item_account():
+    d = data(
+        [item(id=1, kind="variable", interval=12, account_id=1, amounts=[["2025-01", 120000]])],
+        transactions=[
+            {"id": 1, "date": "2026-03-05", "amount": 50000, "type": "expense", "category_id": 1, "item_id": 1, "person_id": None, "account_id": 2},
+            {"id": 2, "date": "2026-04-05", "amount": 7000, "type": "expense", "category_id": 1, "item_id": 1, "person_id": None, "account_id": 1},
+        ],
+    )
+    alex = A.analyse(d, 2026, A.MODE_DUE, TODAY, account=2, basis=A.BASIS_ACTUAL)
+    assert alex["totals"]["expenses_year"] == 50000
+    shared = A.analyse(d, 2026, A.MODE_DUE, TODAY, account=1, basis=A.BASIS_ACTUAL)
+    assert shared["totals"]["expenses_year"] == 7000
+    rows = {a["id"]: a for a in A.analyse(d, 2026, A.MODE_DUE, TODAY, basis=A.BASIS_ACTUAL)["accounts"]}
+    assert round(rows[2]["expenses"] * 12) == 50000 and round(rows[1]["expenses"] * 12) == 7000

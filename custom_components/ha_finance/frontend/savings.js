@@ -25,11 +25,20 @@ export const SavingsCard = {
     onBeforeUnmount(() => observer && observer.disconnect());
 
     const rate = (inc, exp) => (inc > 0 ? (inc - exp) / inc : null);
-    const months = computed(() => (t.value?.months || []).map((exp, i) => {
-      const inc = t.value.income_months[i] || 0;
+    // mit Kontofilter: Umbuchungen von anderen Konten zählen als Zufluss, an andere Konten als Abfluss
+    const tin = (i) => (t.value.transfers_in_months || [])[i] || 0;
+    const tout = (i) => (t.value.transfers_out_months || [])[i] || 0;
+    const months = computed(() => (t.value?.months || []).map((e, i) => {
+      const inc = (t.value.income_months[i] || 0) + tin(i);
+      const exp = e + tout(i);
       return { i, inc, exp, rest: inc - exp, rate: rate(inc, exp), future: i >= a.value.elapsed_months };
     }));
-    const year = computed(() => (t.value ? rate(t.value.income_year, t.value.expenses_year) : null));
+    const year = computed(() => {
+      if (!t.value) return null;
+      const inc = months.value.reduce((x, r) => x + r.inc, 0);
+      const exp = months.value.reduce((x, r) => x + r.exp, 0);
+      return rate(inc, exp);
+    });
     // bisher: nur begonnene Monate
     const soFar = computed(() => {
       const done = months.value.filter((x) => !x.future);
@@ -66,7 +75,7 @@ export const SavingsCard = {
     return { a, t, box, months, year, soFar, level, verdict, chart, H, PAD, MONTHS, MONTHS_LONG, euro0, percent, pickMonth, s };
   },
   template: `
-  <section v-if="a && t && t.income_year > 0" class="haf-card savings-card">
+  <section v-if="a && t && months.some((x) => x.inc > 0)" class="haf-card savings-card">
     <header><h2>Sparquote <span class="muted count">{{ a.year }}</span></h2>
       <span class="muted small">Anteil der Einnahmen, der übrig bleibt</span></header>
     <div class="sv-kpis">
