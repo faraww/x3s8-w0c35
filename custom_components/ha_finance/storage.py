@@ -103,6 +103,13 @@ CREATE TABLE IF NOT EXISTS log (
 """
 
 ITEM_TYPES = {TYPE_EXPENSE, TYPE_INCOME, TYPE_TRANSFER}
+
+
+def _excluded(value: Any) -> int:
+    """0 = normal, 1 = nicht auswerten (Anlagen), 2 = Ausgleich zwischen eigenen Konten."""
+    if value in (2, "2", "internal"):
+        return 2
+    return int(bool(value)) if not isinstance(value, str) else int(value not in ("", "0", "false"))
 ITEM_KINDS = {KIND_FIXED, KIND_VARIABLE, KIND_CASH}
 INTERVALS = {0, 1, 2, 3, 6, 12}
 ACCOUNT_KINDS = {"shared", "private", "cash"}
@@ -475,7 +482,7 @@ class Storage:
                 )
                 cat_id = cur.lastrowid
             if "excluded" in data:
-                self._c.execute("UPDATE categories SET excluded=? WHERE id=?", (int(bool(data["excluded"])), cat_id))
+                self._c.execute("UPDATE categories SET excluded=? WHERE id=?", (_excluded(data["excluded"]), cat_id))
             self._commit()
             return int(cat_id)
 
@@ -997,7 +1004,7 @@ class Storage:
                         entry["result"] = "linked"
                     elif entry["status"] == "new" or row.get("force"):
                         if (row["type"] == TYPE_INCOME and row.get("category_id") and not row.get("item_id")
-                                and not c.execute("SELECT 1 FROM categories WHERE id=? AND excluded=1",
+                                and not c.execute("SELECT 1 FROM categories WHERE id=? AND excluded>=1",
                                                   (row["category_id"],)).fetchone()):
                             # Einnahme in einem Ausgaben-Bereich = Gutschrift (Erstattung, Rückgabe)
                             row = {**row, "type": TYPE_EXPENSE, "amount": -abs(row["amount"])}

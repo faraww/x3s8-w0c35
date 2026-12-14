@@ -407,3 +407,30 @@ def test_account_filter_counts_transfers_and_outside_per_account():
     everyone = A.analyse(d, 2026, A.MODE_DUE, TODAY)
     assert everyone["transfers"] == [] and everyone["totals"]["transfers_out_months"] == [0] * 12
     assert everyone["outside"]["expenses"] == 170000
+
+
+def test_card_settlement_counts_as_internal_transfer_and_transfers_in_actual_basis():
+    d = data(
+        [item(id=1, type="income", account_id=2, amounts=[["2025-01", 300000]]),
+         item(id=2, type="transfer", account_id=2, target_account_id=1, amounts=[["2025-01", 150000]])],
+        transactions=[
+            {"id": 1, "date": "2026-03-02", "amount": 300000, "type": "income", "category_id": None, "item_id": 1, "person_id": None, "account_id": 2},
+            {"id": 2, "date": "2026-03-31", "amount": 40000, "type": "expense", "category_id": 11, "item_id": None, "person_id": None, "account_id": 2},
+        ],
+        categories=[{"id": 1, "name": "Wohnen", "color": "#000000", "sort": 0},
+                    {"id": 11, "name": "Kreditkarten-Ausgleich", "color": "#999999", "sort": 9, "excluded": 2}],
+    )
+    res = A.analyse(d, 2026, A.MODE_DUE, TODAY, account=2, basis=A.BASIS_ACTUAL)
+    t = res["totals"]
+    # Umbuchung zählt trotz Ist-Basis (der Import legt keine an), nur bis zum laufenden Monat
+    assert t["transfers_out_months"][2] == 150000 + 40000
+    assert t["transfers_out_months"][TODAY.month] == 0
+    assert {x["id"] for x in res["transfers"]} == {2, "c11"}
+    card = next(x for x in res["transfers"] if x["id"] == "c11")
+    assert card["label"] == "Kreditkarten-Ausgleich" and card["from"] == 2 and card["to"] is None
+    # nicht unter "außerhalb" (Sparen) und ohne Kontofilter unsichtbar
+    assert res["outside"]["expenses"] == 0
+    everyone = A.analyse(d, 2026, A.MODE_DUE, TODAY, basis=A.BASIS_ACTUAL)
+    assert everyone["transfers"] == [] and everyone["outside"]["expenses"] == 0
+    acc = next(a for a in everyone["accounts"] if a["id"] == 2)
+    assert acc["transfers_out"] > 0

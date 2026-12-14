@@ -111,6 +111,14 @@ def monthly_equivalent(item: dict, key: str) -> float:
     return amount_valid(item, key) * occurrences_per_year(item) / 12
 
 
+EXCLUDED_INTERNAL = 2  # Bereich = Ausgleich zwischen eigenen Konten (z. B. Kreditkartenabrechnung)
+
+
+def internal_categories(data: dict) -> set:
+    """Bereiche, deren Buchungen Geld nur zwischen eigenen Konten verschieben."""
+    return {c["id"] for c in data.get("categories", []) if c.get("excluded") == EXCLUDED_INTERNAL}
+
+
 def excluded_categories(data: dict) -> set:
     """IDs der Bereiche, die nicht in die Auswertung zählen."""
     return {c["id"] for c in data.get("categories", []) if c.get("excluded")}
@@ -263,6 +271,11 @@ def _item_value(item: dict, month: int, ctx: _Context) -> tuple[float, str]:
     is_expense = item.get("type", TYPE_EXPENSE) == TYPE_EXPENSE
     acts = ctx.actuals.get(item["id"], {}) if item.get("type", TYPE_EXPENSE) != TYPE_TRANSFER else {}
     actual = acts.get(key)
+    if ctx.basis == BASIS_ACTUAL and item.get("type") == TYPE_TRANSFER:
+        # Umbuchungen gibt es nur als Plan (der Kontoimport legt sie nicht an): bis zum laufenden Monat zählt der Plan
+        if key > current:
+            return 0.0, "none"
+        return _plan_value(item, month, ctx)
     if ctx.basis == BASIS_ACTUAL:
         # nur tatsächliche Buchungen im Monat der Buchung, kein Plan, keine Prognose
         return (actual, "actual") if actual is not None else (0.0, "none")
@@ -338,8 +351,23 @@ def _year_values(
     singles: list[dict] = []
     outside = {"expenses": 0, "income": 0, "count": 0, "months": [0.0] * 12}
     outside_cats: dict[Any, dict] = {}
+    internal = internal_categories(data)
+    internal_rows: dict[tuple, dict] = {}
     for tx in transactions:
         y, m = _parse_month(tx["date"])
+        if y == year and tx.get("category_id") in internal:
+            # Ausgleich zwischen eigenen Konten (Kreditkartenabrechnung): wie eine Umbuchung, nur mit Kontofilter sichtbar
+            incoming = tx.get("type") == TYPE_INCOME
+            key = (tx.get("category_id"), tx.get("account_id"), incoming)
+            cat = next((c for c in data.get("categories", []) if c["id"] == tx.get("category_id")), {})
+            row = internal_rows.setdefault(key, {
+                "id": f"c{tx.get('category_id')}", "name": cat.get("name", ""), "label": cat.get("name", ""),
+                "from": None if incoming else tx.get("account_id"), "to": tx.get("account_id") if incoming else None,
+                "months": [0.0] * 12, "total": 0.0,
+            })
+            row["months"][m - 1] += tx["amount"]
+            row["total"] += tx["amount"]
+            continue
         if y == year and tx.get("category_id") in excluded:
             # außerhalb der Auswertung (z. B. Anlagen): nur als Merkposten, mit Personen- und Kontofilter
             if not (_matches_person(tx.get("person_id"), person) and _matches_account(tx.get("account_id"), account)):
@@ -432,6 +460,13 @@ def _year_values(
         ):
             continue
         single_rows.append(tx)
+
+    for row in internal_rows.values():
+        if row["from"] is not None:
+            account_rows[row["from"]]["transfers_out"] += row["total"]
+        if row["to"] is not None:
+            account_rows[row["to"]]["transfers_in"] += row["total"]
+        transfers.append(row)
 
     _net_cash(expense_items, single_rows, cash_account_ids(data))
     return {

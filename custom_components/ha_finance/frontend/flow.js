@@ -71,8 +71,15 @@ export const FlowCard = {
       const tout = transfers.filter((tr) => tr.from === acc);
       const group = (list, key, prefix) => {
         const out = new Map();
-        for (const tr of list) out.set(tr[key], (out.get(tr[key]) || 0) + tr.value);
-        return [...out].map(([id, value]) => ({ id: `${prefix}-${id}`, name: `${prefix === "tin" ? "Umbuchung von" : "Umbuchung an"} ${s.accountName(id)}`, value }));
+        // Ausgleich eigener Konten (z. B. Kreditkartenabrechnung) trägt den Namen des Bereichs
+        for (const tr of list) {
+          const id = tr[key] ?? tr.id;
+          const name = tr[key] == null && tr.label ? tr.label : `${prefix === "tin" ? "Umbuchung von" : "Umbuchung an"} ${s.accountName(tr[key])}`;
+          const cur = out.get(id) || { id: `${prefix}-${id}`, name, value: 0 };
+          cur.value += tr.value;
+          out.set(id, cur);
+        }
+        return [...out.values()];
       };
       const sources = fold([
         ...(a.value.incomes || []).map((r) => ({ id: r.id, name: r.name, value: pick(r.months, r.total) })),
