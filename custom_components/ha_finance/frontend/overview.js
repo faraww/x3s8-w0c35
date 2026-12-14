@@ -6,10 +6,14 @@ import { Donut } from "./donut.js";
 import { YearTable } from "./table.js";
 import { TxAssign } from "./assign.js";
 import { PersonCard } from "./persons.js";
+import { FlowCard } from "./flow.js";
+import { SavingsCard } from "./savings.js";
+import { PaceChart } from "./pace.js";
+import { UpcomingCard } from "./upcoming.js";
 import { MONTHS, MONTHS_LONG, dateLabel, displayName, euro, euro0, percent, remember } from "./format.js";
 
 export const Overview = {
-  components: { MonthChart, ForecastCard, Donut, YearTable, TxAssign, PersonCard },
+  components: { MonthChart, ForecastCard, Donut, YearTable, TxAssign, PersonCard, FlowCard, SavingsCard, PaceChart, UpcomingCard },
   props: { store: { type: Object, required: true } },
   setup(props) {
     const s = props.store;
@@ -282,6 +286,7 @@ export const Overview = {
         <span class="muted">erwartet {{ euro0(cm.expected) }}</span></div>
       <div class="mh-value">{{ euro0(cm.booked) }}</div>
       <div class="mh-bar" role="progressbar" :aria-valuenow="Math.round(cmPct)" aria-valuemin="0" aria-valuemax="100"><span :style="{ width: cmPct + '%' }" :class="{ over: cm.booked > cm.expected }"></span></div>
+      <PaceChart v-if="a.pace" :pace="a.pace" :expected="cm.expected" />
     </section>
 
     <div v-if="monthKpi" class="haf-kpis">
@@ -358,6 +363,10 @@ export const Overview = {
       <YearTable v-else :store="s" embedded />
     </section>
 
+    <FlowCard :store="s" />
+
+    <SavingsCard :store="s" />
+
     <section v-if="fixed && fixed.items.length" class="haf-card fixed-card">
       <header><h2>Monatliche Fixkosten</h2><span class="muted small">nur Posten, die jeden Monat abgebucht werden</span></header>
       <div class="fixed-kpis">
@@ -384,6 +393,8 @@ export const Overview = {
         </template>
       </div>
     </section>
+
+    <UpcomingCard :store="s" />
 
     <section class="haf-card">
       <header><h2>Bereiche <span class="muted count">{{ periodLabel }}</span></h2>
