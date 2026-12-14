@@ -1,6 +1,6 @@
 // Geldfluss: Einnahmen -> Fixkosten / Variabel / Übrig -> Bereiche (Sankey-Bild, Jahr oder gewählter Monat).
-import { computed, onBeforeUnmount, onMounted, ref } from "./vendor/vue.esm-browser.prod.js";
-import { MONTHS_LONG, euro0, percent } from "./format.js";
+import { computed, onBeforeUnmount, onMounted, ref, watch } from "./vendor/vue.esm-browser.prod.js";
+import { MONTHS, MONTHS_LONG, dateLabel, euro, euro0, percent } from "./format.js";
 
 const NODE_W = 10;
 const GAP = 8; // Abstand zwischen Knoten einer Spalte
@@ -10,13 +10,13 @@ const MAX_SOURCES = 4;
 const MAX_CATS = 7;
 const VARIABLE_KINDS = ["variable", "cash"];
 
-function fold(list, max, restName, restColor) {
+function fold(list, max, restName, restColor, restId = "rest") {
   const sorted = list.filter((x) => x.value > 0).sort((a, b) => b.value - a.value);
   if (sorted.length <= max) return sorted;
   const rest = sorted.slice(max - 1);
   return [
     ...sorted.slice(0, max - 1),
-    { id: "rest", name: `${restName} (${rest.length})`, color: restColor, value: rest.reduce((x, r) => x + r.value, 0),
+    { id: restId, ids: rest.map((r) => r.id), name: `${restName} (${rest.length})`, color: restColor, value: rest.reduce((x, r) => x + r.value, 0),
       fixed: rest.reduce((x, r) => x + (r.fixed || 0), 0), variable: rest.reduce((x, r) => x + (r.variable || 0), 0) },
   ];
 }
@@ -54,7 +54,7 @@ export const FlowCard = {
         const value = pick(c.months, c.total);
         return { id: c.id, name: c.name, color: c.color, value, fixed: Math.min(fixed, value), variable: Math.max(0, value - fixed) };
       });
-      const right = fold(cats, MAX_CATS, "Übrige", null);
+      const right = fold(cats, MAX_CATS, "Übrige", null, "rest-cats");
       const fixed = right.reduce((x, c) => x + c.fixed, 0);
       const variable = right.reduce((x, c) => x + c.variable, 0);
       const expenses = fixed + variable;
@@ -270,7 +270,110 @@ export const FlowCard = {
     const nodeDim = (nid) => !!trace.value && !trace.value.nodes.has(nid);
     const periodLabel = computed(() => (m.value ? `${MONTHS_LONG[m.value - 1]} ${a.value.year}` : String(a.value?.year)));
     const share = (v) => (model.value?.income ? percent(v / model.value.income) : "");
-    return { s, box, a, m, model, layout, sel, choose, trace, nodeDim, rLabel, nodeName, periodLabel, share, euro0, NODE_W };
+
+    // Buchungen hinter der Auswahl (zum Ausklappen unter dem Bild). Ein Strom zeigt die Buchungen seines Ziels
+    // (rechte Seite, bei Bereichen nur fix bzw. variabel) bzw. seiner Quelle (linke Seite).
+    const txOpen = ref(false);
+    const txLimit = ref(30);
+    const openTx = ref(null);
+    const txCache = ref({ key: null, rows: null, loading: false, error: null });
+    watch(() => s.analysis, () => { txCache.value = { key: null, rows: null, loading: false, error: null }; });
+    watch(sel, () => { txLimit.value = 30; openTx.value = null; });
+    const loadTx = async () => {
+      const key = String(a.value?.year);
+      if (txCache.value.key === key && (txCache.value.rows || txCache.value.loading)) return;
+      txCache.value = { key, rows: null, loading: true, error: null };
+      try {
+        const rows = await s.call("transactions", { year: a.value.year });
+        if (txCache.value.key === key) txCache.value = { key, rows, loading: false, error: null };
+      } catch (err) {
+        txCache.value = { key, rows: null, loading: false, error: String(err?.message || err) };
+      }
+    };
+    const toggleTx = () => { txOpen.value = !txOpen.value; if (txOpen.value) loadTx(); };
+    watch(sel, (v) => { if (v && txOpen.value) loadTx(); });
+
+    const target = computed(() => {
+      const lay = layout.value;
+      if (!lay || !sel.value) return null;
+      const { kind, id } = sel.value;
+      if (kind === "link") {
+        const l = lay.links.find((x) => x.key === id);
+        if (!l) return null;
+        return l.stage === 1 ? { id: l.from, part: null, share: true } : { id: l.to, part: l.from === "saved" ? null : l.from };
+      }
+      if (["fixed", "variable"].includes(id)) return { id: null, part: id };
+      return { id, part: null };
+    });
+    const VARIABLE = new Set(VARIABLE_KINDS);
+    const bookings = computed(() => {
+      const t = target.value;
+      if (!t || !txOpen.value) return null;
+      const md = model.value;
+      if (t.id === "saved" || t.id === "deficit" || (typeof t.id === "string" && (t.id.startsWith("s-acc") || t.id === "s-open"))) {
+        return { note: "Dazu gibt es keine eigenen Buchungen: Das ist der Rest aus Zufluss minus Ausgaben und Umbuchungen." };
+      }
+      const year = a.value.year;
+      const inPeriod = (monthIndex) => !m.value || monthIndex === m.value - 1;
+      // Umbuchungen gibt es nur als Posten (Plan bzw. nachgetragene Monatswerte), nicht als Buchung
+      const tr = typeof t.id === "string" && t.id.match(/^t(in|out)-(.+)$/);
+      if (tr && !tr[2].startsWith("c")) {
+        const other = tr[2] === "null" ? null : Number(tr[2]);
+        const rows = [];
+        for (const x of a.value.transfers || []) {
+          if ((tr[1] === "in" ? x.from : x.to) !== other || (tr[1] === "in" ? x.to : x.from) !== s.account) continue;
+          x.months.forEach((v, i) => { if (v && inPeriod(i)) rows.push({ id: `${x.id}-${i}`, date: `${year}-${String(i + 1).padStart(2, "0")}-01`, amount: v, type: tr[1] === "in" ? "income" : "expense", plan: true, title: x.name }); });
+        }
+        return { rows: rows.reverse(), plan: true };
+      }
+      if (!txCache.value.rows) return { loading: txCache.value.loading, error: txCache.value.error };
+      const items = new Map((s.data?.items || []).map((i) => [i.id, i]));
+      const excluded = new Set((s.data?.categories || []).filter((c) => c.excluded).map((c) => c.id));
+      const hideCats = new Set(s.hideCats || []);
+      const hideItems = new Set(s.hideItems || []);
+      const ids = (nid) => [...md.left, ...md.right].find((n) => n.id === nid)?.ids || [nid];
+      const incomeIds = new Set((a.value.incomes || []).map((r) => r.id));
+      const catIds = new Set((a.value.categories || []).map((c) => c.id));
+      const matchers = [];
+      const add = (nid) => {
+        if (incomeIds.has(nid) && nid !== "other") matchers.push((x) => x.type === "income" && x.item_id === nid);
+        else if (nid === "other") matchers.push((x) => x.type === "income" && !(items.get(x.item_id)?.type === "income") && !excluded.has(x.category_id));
+        else if (typeof nid === "number" && catIds.has(nid)) {
+          matchers.push((x) => {
+            if (x.type !== "expense" || x.category_id !== nid) return false;
+            if (!t.part) return true;
+            const variable = !x.item_id || VARIABLE.has(items.get(x.item_id)?.kind);
+            return t.part === "variable" ? variable : !variable;
+          });
+        } else if (typeof nid === "string") {
+          const cm = nid.match(/^(?:o-|tin-c|tout-c)(\d+)$/);
+          if (cm) matchers.push((x) => x.category_id === Number(cm[1]));
+        }
+      };
+      if (t.id == null) {
+        for (const c of a.value.categories || []) add(c.id);
+      } else for (const nid of ids(t.id)) add(nid);
+      if (!matchers.length) return { rows: [] };
+      const personOf = (x) => (x.item_id && items.has(x.item_id) ? items.get(x.item_id).person_id : x.person_id);
+      const rows = txCache.value.rows.filter((x) => {
+        if (m.value && Number(x.date.slice(5, 7)) !== m.value) return false;
+        if (s.account != null && x.account_id !== s.account) return false;
+        if (s.person != null) {
+          const p = personOf(x);
+          if (s.person === "family" ? p != null : p !== s.person) return false;
+        }
+        if (hideCats.has(x.category_id) || hideItems.has(x.item_id)) return false;
+        return matchers.some((f) => f(x));
+      });
+      return { rows };
+    });
+    const bookingSum = computed(() => (bookings.value?.rows || []).reduce((x, r) => x + r.amount, 0));
+    const itemLabel = (id) => (s.data?.items || []).find((i) => i.id === id)?.name || "";
+    const txTitle = (r) => r.title || (r.note && !/^\d|Uhr|Einkauf|KAUFUMSATZ/.test(r.note) ? r.note : r.counterparty || r.note || itemLabel(r.item_id) || "Buchung");
+    const txSub = (r) => r.plan ? "Umbuchung (Plan bzw. nachgetragen)" : [r.counterparty && r.counterparty !== txTitle(r) ? r.counterparty : "",
+      r.item_id ? itemLabel(r.item_id) : s.category(r.category_id)?.name || "Einzelbuchung", s.accountName(r.account_id)].filter(Boolean).join(" · ");
+    return { s, box, a, m, model, layout, sel, choose, trace, nodeDim, rLabel, nodeName, periodLabel, share, euro0, euro, NODE_W,
+      MONTHS, txOpen, toggleTx, bookings, bookingSum, txLimit, openTx, txTitle, txSub, dateLabel, target };
   },
   template: `
   <section v-if="model" class="haf-card flow-card">
@@ -309,6 +412,34 @@ export const FlowCard = {
         <span v-for="r in trace.from" :key="'f' + r.id" class="chip">{{ r.name }} <b>{{ euro0(r.value) }}</b></span></div>
       <div v-if="trace.to.length" class="ft-row"><span class="muted">geht an</span>
         <span v-for="r in trace.to" :key="'t' + r.id" class="chip">{{ r.name }} <b>{{ euro0(r.value) }}</b></span></div>
+      <button class="ft-tx-toggle" :aria-expanded="txOpen" @click="toggleTx">
+        <ha-icon :icon="txOpen ? 'mdi:chevron-up' : 'mdi:chevron-down'"></ha-icon>
+        <span>Buchungen {{ txOpen ? 'ausblenden' : 'anzeigen' }}</span>
+        <span v-if="txOpen && bookings && bookings.rows" class="muted">{{ bookings.rows.length }} · {{ euro(bookingSum) }}</span>
+      </button>
+      <div v-if="txOpen" class="cat-tx ft-tx">
+        <p v-if="bookings && bookings.note" class="muted small">{{ bookings.note }}</p>
+        <p v-else-if="bookings && bookings.loading" class="muted small">Buchungen werden geladen …</p>
+        <p v-else-if="bookings && bookings.error" class="muted small">Buchungen konnten nicht geladen werden: {{ bookings.error }}</p>
+        <template v-else-if="bookings && bookings.rows">
+          <p v-if="target && target.share" class="muted small">Der Strom ist der Anteil dieser Quelle, der hierher fließt. Gezeigt sind alle Buchungen der Quelle.</p>
+          <template v-for="r in bookings.rows.slice(0, txLimit)" :key="r.id">
+            <button class="cat-tx-row" :class="{ open: openTx === r.id }" @click="openTx = openTx === r.id ? null : r.id">
+              <span class="muted">{{ r.plan ? MONTHS[Number(r.date.slice(5, 7)) - 1] : dateLabel(r.date).slice(0, 6) }}</span>
+              <span class="tx-main"><span class="tx-title">{{ txTitle(r) }}</span><span class="tx-sub">{{ txSub(r) }}</span></span>
+              <span class="num strong" :class="{ income: r.type === 'income' || r.amount < 0 }">{{ euro(r.amount) }}</span>
+              <span></span>
+            </button>
+            <div v-if="openTx === r.id && !r.plan" class="cat-tx-detail muted small">
+              <div v-if="r.counterparty">Gegenpartei: {{ r.counterparty }}</div>
+              <div v-if="r.note">Verwendungszweck: {{ r.note }}</div>
+              <div>{{ dateLabel(r.date) }} · {{ s.accountName(r.account_id) }} · {{ s.personName(r.person_id) }}<template v-if="r.source === 'import'"> · aus Kontoimport</template></div>
+            </div>
+          </template>
+          <button v-if="bookings.rows.length > txLimit" class="btn text" @click="txLimit += 50">weitere {{ Math.min(50, bookings.rows.length - txLimit) }} von {{ bookings.rows.length - txLimit }} anzeigen</button>
+          <p v-if="!bookings.rows.length" class="muted small">Keine Buchungen {{ m ? 'in diesem Monat' : 'in diesem Jahr' }}. Der Wert stammt dann aus Plan oder Prognose.</p>
+        </template>
+      </div>
     </div>
     <p class="muted small flow-hint">Breite = Betrag. Antippen eines Stroms oder Elements verfolgt das Geld bis zum Ende.<template v-if="model.sinks.some((x) => x.id.startsWith('s-acc'))"> „Bleibt auf …“: Geld, das auf dem Konto ankommt (Einnahmen, Umbuchungen), aber dort nicht als Ausgabe erfasst ist, z. B. weil Ausgaben vom Privatkonto fehlen.</template><template v-if="!m && a.elapsed_months < 12 && a.basis !== 'actual'"> Restliche Monate erwartet.</template></p>
   </section>`,

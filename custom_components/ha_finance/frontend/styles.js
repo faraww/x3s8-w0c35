@@ -304,19 +304,20 @@ code { font-size: 12px; }
 .list-row > span:first-child { flex: 1; }
 
 /* Sperre */
-.haf-lock { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; padding: 32px 16px; }
+.haf-lock { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; padding: 16px 16px 12px;
+  /* Tastengröße folgt der Bildschirmhöhe, damit das ganze Tastenfeld ohne Scrollen sichtbar ist (auch im Panel mit Kopf- und Fußleiste) */
+  --pin: clamp(44px, calc((100vh - 380px) / 4.4), 68px); --pin: clamp(44px, calc((100dvh - 380px) / 4.4), 68px); --pin-gap: clamp(8px, calc(var(--pin) / 6), 12px); }
 .haf-lock h2 { margin: 0; font-weight: 500; }
-.lock-icon { --mdc-icon-size: 40px; color: var(--haf-text2); }
-.pin-dots { display: flex; gap: 14px; margin: 8px 0; }
+.lock-icon { --mdc-icon-size: 32px; color: var(--haf-text2); }
+.pin-dots { display: flex; gap: 14px; margin: 4px 0; }
 .pin-dots span { width: 14px; height: 14px; border-radius: 50%; border: 2px solid var(--haf-text2); }
 .pin-dots span.on { background: var(--haf-text); border-color: var(--haf-text); }
 .pin-dots.shake { animation: shake .3s; }
 @keyframes shake { 25% { transform: translateX(-6px); } 75% { transform: translateX(6px); } }
-.pin-pad { display: grid; grid-template-columns: repeat(3, 72px); gap: 12px; margin: 8px 0 16px; }
-.pin-pad button { width: 72px; height: 72px; border-radius: 50%; border: 1px solid var(--haf-divider); background: var(--haf-card); font-size: 26px; cursor: pointer; display: flex; align-items: center; justify-content: center; }
+.pin-pad { display: grid; grid-template-columns: repeat(3, var(--pin, 68px)); gap: var(--pin-gap, 12px); margin: 6px 0 8px; }
+.pin-pad button { width: var(--pin, 68px); height: var(--pin, 68px); border-radius: 50%; border: 1px solid var(--haf-divider); background: var(--haf-card); font-size: calc(var(--pin, 68px) * .36); cursor: pointer; display: flex; align-items: center; justify-content: center; }
 .pin-pad button:active { background: var(--haf-hover); }
-.kiosk .pin-pad { grid-template-columns: repeat(3, 84px); }
-.kiosk .pin-pad button { width: 84px; height: 84px; font-size: 30px; }
+.kiosk .haf-lock { --pin: clamp(48px, calc((100vh - 380px) / 4.4), 76px); --pin: clamp(48px, calc((100dvh - 380px) / 4.4), 76px); }
 .haf-card.quick { width: 100%; max-width: 920px; }
 
 /* Meldungen */
@@ -426,6 +427,10 @@ button.cat-tx-row:hover .row-edit, button.tx-row:hover .row-edit, .open .row-edi
 .ft-head .num { margin-right: auto; }
 .ft-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 13px; }
 .ft-row .chip { cursor: default; }
+.ft-tx-toggle { display: flex; align-items: center; gap: 6px; align-self: flex-start; border: 0; background: none; color: var(--haf-accent); font: inherit; font-size: 13px; font-weight: 500; cursor: pointer; padding: 4px 0; }
+.ft-tx-toggle ha-icon { --mdc-icon-size: 18px; }
+.ft-tx-toggle .muted { font-weight: 400; margin-left: 4px; }
+.ft-tx { margin-top: 0; }
 .flow text { fill: var(--haf-text); font-size: 12px; pointer-events: none; }
 .flow .f-name { font-weight: 500; }
 .flow .f-val { fill: var(--haf-text2); font-size: 11px; font-variant-numeric: tabular-nums; }
