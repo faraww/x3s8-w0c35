@@ -336,12 +336,14 @@ def _year_values(
     item_by_id = {i["id"]: i for i in items}
 
     singles: list[dict] = []
-    outside = {"expenses": 0, "income": 0, "count": 0}
+    outside = {"expenses": 0, "income": 0, "count": 0, "months": [0.0] * 12}
     for tx in transactions:
         y, m = _parse_month(tx["date"])
         if y == year and tx.get("category_id") in excluded:
             # außerhalb der Auswertung (z. B. Anlagen): nur als Merkposten
             outside["income" if tx.get("type") == TYPE_INCOME else "expenses"] += tx["amount"]
+            if tx.get("type") != TYPE_INCOME:
+                outside["months"][m - 1] += tx["amount"]
             outside["count"] += 1
             continue
         if y == year and not is_linked_actual(tx, item_by_id):

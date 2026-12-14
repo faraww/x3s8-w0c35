@@ -461,6 +461,23 @@ button.cat-tx-row:hover .row-edit, button.tx-row:hover .row-edit, .open .row-edi
 .up-month { display: flex; justify-content: space-between; padding: 8px 0 4px; border-top: 1px solid var(--haf-divider); font-weight: 500; }
 .up-row { display: grid; grid-template-columns: 1fr auto 90px; gap: 10px; align-items: center; padding: 5px 0 5px 4px; border-top: 1px dashed var(--haf-divider); }
 .tag.paid { background: color-mix(in srgb, var(--haf-good) 20%, transparent); color: var(--haf-text); }
+/* Posten nach Person */
+.person-chips { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; }
+.person-chip { display: flex; flex-direction: column; gap: 4px; align-items: stretch; text-align: left; padding: 10px 12px; cursor: pointer;
+  background: var(--haf-card); border: 1px solid var(--ha-card-border-color, var(--haf-divider)); border-radius: var(--haf-radius); color: var(--haf-text); transition: opacity .15s; }
+.person-chip:hover { background: color-mix(in srgb, var(--haf-text) 4%, var(--haf-card)); }
+.person-chip.on { border-color: var(--haf-accent); box-shadow: inset 0 0 0 1px var(--haf-accent); }
+.person-chip.off { opacity: .5; }
+.pc-top { display: flex; align-items: center; gap: 6px; font-weight: 500; }
+.pc-top .count { margin-left: auto; font-size: 12px; font-weight: 400; }
+.pc-val { font-size: 18px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.pc-val .muted { font-size: 12px; font-weight: 400; }
+.pc-bar { height: 6px; border-radius: 3px; background: var(--haf-hover); overflow: hidden; }
+.pc-bar span { display: block; height: 100%; border-radius: 3px; }
+.post-person { display: inline-flex; align-items: center; gap: 5px; }
+.post-person .dot { width: 8px; height: 8px; }
+.tag.cat-tag { display: inline-flex; align-items: center; gap: 4px; }
+.tag.cat-tag .dot { width: 7px; height: 7px; }
 /* Ausgaben nach Person */
 .person-row .p-stack { grid-column: 1 / -1; display: flex; gap: 2px; height: 8px; margin: 2px 0 2px 18px; }
 .person-row .p-stack span { display: block; height: 100%; border-radius: 3px; min-width: 2px; }

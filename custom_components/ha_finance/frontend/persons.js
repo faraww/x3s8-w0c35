@@ -6,8 +6,6 @@ import { Donut } from "./donut.js";
 import { MonthChart } from "./chart.js";
 import { MONTHS_LONG, euro0, percent, remember } from "./format.js";
 
-// Farben für Personen ohne eigene Farbe (Reihenfolge der Personen)
-const PALETTE = ["#7FA3D1", "#D98C7A", "#B58FD1", "#8DB596", "#D1B36F", "#6FB7C4"];
 const MAX_CATS = 6; // Segmente im Bereichs-Stapel, der Rest wird "Übrige"
 
 export const PersonCard = {
@@ -23,9 +21,8 @@ export const PersonCard = {
 
     const rows = computed(() => {
       const list = a.value?.persons || [];
-      let n = 0;
       const out = list.map((p) => {
-        const color = p.id == null ? "var(--haf-accent)" : p.color || PALETTE[n++ % PALETTE.length];
+        const color = s.personColor(p.id);
         const total = m.value ? p.months[m.value - 1] || 0 : p.total;
         const prev = m.value ? null : p.prev_total; // Vergleich nur fürs ganze Jahr
         const cats = p.categories

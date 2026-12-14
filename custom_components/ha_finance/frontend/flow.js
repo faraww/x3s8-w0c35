@@ -71,7 +71,28 @@ export const FlowCard = {
         { id: "variable", name: "Variabel", value: variable, color: "color-mix(in srgb, var(--haf-accent) 55%, var(--haf-card))" },
       ].filter((n) => n.value > 0);
       if (rest > 0) mid.push({ id: "saved", name: "Übrig", value: rest, color: "var(--haf-good)" });
-      return { left, mid, right, income, expenses, rest };
+      // Wohin das Übrige geht: Sparen/Anlagen (Bereiche außerhalb der Auswertung), sonst bleibt es auf den Konten
+      // (Saldo je Konto: Einnahmen + Umbuchungen − Ausgaben; etwa Privatkonten, deren Ausgaben nicht erfasst sind)
+      const sinks = [];
+      if (rest > 0) {
+        const out = a.value.outside || {};
+        const saved = Math.min(rest, Math.max(0, m.value ? (out.months || [])[m.value - 1] || 0 : out.expenses || 0));
+        if (saved > 0) sinks.push({ id: "s-outside", name: "Sparen & Anlagen", value: saved, color: "var(--haf-good)", sink: true });
+        const left2 = rest - saved;
+        const accs = (a.value.accounts || []).filter((x) => x.balance > 0.5);
+        const pos = accs.reduce((x, acc) => x + acc.balance, 0);
+        if (left2 > 0 && pos > 0) {
+          const shade = (i) => `color-mix(in srgb, var(--haf-good) ${70 - i * 12}%, var(--haf-card))`;
+          const list = accs.sort((x, y) => y.balance - x.balance).map((acc, i) => ({
+            id: "s-acc-" + acc.id, name: `bleibt auf ${acc.name}`, value: (left2 * acc.balance) / pos, color: shade(i), sink: true,
+          }));
+          sinks.push(...list.slice(0, 3));
+          if (list.length > 3) sinks.push({ id: "s-acc-rest", name: "bleibt auf weiteren Konten", value: list.slice(3).reduce((x, r) => x + r.value, 0), color: shade(3), sink: true });
+        } else if (left2 > 0) {
+          sinks.push({ id: "s-open", name: "nicht verplant", value: left2, color: "color-mix(in srgb, var(--haf-good) 40%, var(--haf-card))", sink: true });
+        }
+      }
+      return { left, mid, right: [...right, ...sinks], sinks, income, expenses, rest };
     });
 
     const layout = computed(() => {
@@ -118,12 +139,21 @@ export const FlowCard = {
           dst.inY += h;
         }
       }
-      // Mitte -> Bereiche: Fixkosten oben, Variabel darunter
+      // Mitte -> Bereiche: Fixkosten oben, Variabel darunter; Übrig -> Sparen bzw. Konten
       const midById = Object.fromEntries(M.map((n) => [n.id, n]));
+      if (midById.saved) {
+        for (const dst of R.filter((n) => n.sink)) {
+          const h = px(dst.value);
+          links.push({ key: `saved-${dst.id}`, from: "saved", to: dst.id, value: dst.value,
+            path: ribbon(midById.saved.x + NODE_W, midById.saved.outY, dst.x, dst.inY, h), color: dst.color });
+          midById.saved.outY += h;
+          dst.inY += h;
+        }
+      }
       for (const part of ["fixed", "variable"]) {
         const src = midById[part];
         if (!src) continue;
-        for (const dst of R) {
+        for (const dst of R.filter((n) => !n.sink)) {
           const v = dst[part];
           if (!(v > 0)) continue;
           const h = px(v);
@@ -171,6 +201,6 @@ export const FlowCard = {
         </g>
       </svg>
     </div>
-    <p class="muted small flow-hint">Breite = Betrag. Antippen hebt einen Weg hervor.<template v-if="!m && a.elapsed_months < 12 && a.basis !== 'actual'"> Restliche Monate erwartet.</template></p>
+    <p class="muted small flow-hint">Breite = Betrag. Antippen hebt einen Weg hervor.<template v-if="model.sinks.some((x) => x.id.startsWith('s-acc'))"> „Bleibt auf …“: Geld, das auf dem Konto ankommt (Einnahmen, Umbuchungen), aber dort nicht als Ausgabe erfasst ist, z. B. weil Ausgaben vom Privatkonto fehlen.</template><template v-if="!m && a.elapsed_months < 12 && a.basis !== 'actual'"> Restliche Monate erwartet.</template></p>
   </section>`,
 };
