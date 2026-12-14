@@ -434,3 +434,19 @@ def test_card_settlement_counts_as_internal_transfer_and_transfers_in_actual_bas
     assert everyone["transfers"] == [] and everyone["outside"]["expenses"] == 0
     acc = next(a for a in everyone["accounts"] if a["id"] == 2)
     assert acc["transfers_out"] > 0
+
+
+def test_account_filter_follows_booking_account_not_item_account():
+    d = data(
+        [item(id=1, kind="variable", interval=12, account_id=1, amounts=[["2025-01", 120000]])],
+        transactions=[
+            {"id": 1, "date": "2026-03-05", "amount": 50000, "type": "expense", "category_id": 1, "item_id": 1, "person_id": None, "account_id": 2},
+            {"id": 2, "date": "2026-04-05", "amount": 7000, "type": "expense", "category_id": 1, "item_id": 1, "person_id": None, "account_id": 1},
+        ],
+    )
+    alex = A.analyse(d, 2026, A.MODE_DUE, TODAY, account=2, basis=A.BASIS_ACTUAL)
+    assert alex["totals"]["expenses_year"] == 50000
+    shared = A.analyse(d, 2026, A.MODE_DUE, TODAY, account=1, basis=A.BASIS_ACTUAL)
+    assert shared["totals"]["expenses_year"] == 7000
+    rows = {a["id"]: a for a in A.analyse(d, 2026, A.MODE_DUE, TODAY, basis=A.BASIS_ACTUAL)["accounts"]}
+    assert round(rows[2]["expenses"] * 12) == 50000 and round(rows[1]["expenses"] * 12) == 7000

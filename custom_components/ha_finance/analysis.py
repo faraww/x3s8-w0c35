@@ -398,6 +398,32 @@ def _year_values(
         lambda: {"income": 0.0, "transfers_in": 0.0, "transfers_out": 0.0, "expenses": 0.0}
     )
 
+    # Ist je Posten, Monat und Konto der Buchung: eine Buchung zählt auf dem Konto, von dem sie wirklich abging
+    # (z. B. Zahnarzt vom Privatkonto, obwohl der Posten sonst übers Gemeinschaftskonto läuft)
+    by_account: dict[Any, dict[str, dict]] = defaultdict(lambda: defaultdict(lambda: defaultdict(float)))
+    item_ids = {i["id"]: i for i in items}
+    for tx in transactions:
+        item = item_ids.get(tx.get("item_id"))
+        if _links(tx, item) and tx["date"][:4] == str(year):
+            acc = tx.get("account_id") if tx.get("account_id") is not None else item.get("account_id")
+            by_account[item["id"]][tx["date"][:7]][acc] += tx["amount"]
+
+    def split_accounts(item: dict, values: list[float], sources: list[str]) -> dict[Any, list[float]]:
+        home = item.get("account_id")
+        out: dict[Any, list[float]] = defaultdict(lambda: [0.0] * 12)
+        for i, value in enumerate(values):
+            key = month_key(year, i + 1)
+            parts = by_account.get(item["id"], {}).get(key) if sources[i] == "actual" else None
+            if parts:
+                for acc, amount in parts.items():
+                    out[acc][i] += amount
+                rest = value - sum(parts.values())  # z. B. Prognose über dem bisherigen Ist
+                if rest:
+                    out[home][i] += rest
+            elif value:
+                out[home][i] += value
+        return out
+
     for item in items:
         values: list[float] = []
         sources: list[str] = []
@@ -407,6 +433,7 @@ def _year_values(
             sources.append(source)
         total = sum(values)
         item_type = item.get("type", TYPE_EXPENSE)
+        per_account = split_accounts(item, values, sources) if item_type != TYPE_TRANSFER else {}
 
         # Kontenbilanz immer ungefiltert nach Person
         if item_type == TYPE_TRANSFER:
@@ -418,16 +445,16 @@ def _year_values(
                     "to": item.get("target_account_id"), "months": values, "total": total,
                 })
             continue
-        if item_type == TYPE_INCOME:
-            account_rows[item.get("account_id")]["income"] += total
-        else:
-            account_rows[item.get("account_id")]["expenses"] += total
+        for acc, vals in per_account.items():
+            account_rows[acc]["income" if item_type == TYPE_INCOME else "expenses"] += sum(vals)
 
-        if not (
-            _matches_person(item.get("person_id"), person)
-            and _matches_account(item.get("account_id"), account)
-        ):
+        if not _matches_person(item.get("person_id"), person):
             continue
+        if account is not None:
+            if account not in per_account and item.get("account_id") != account:
+                continue
+            values = list(per_account.get(account, [0.0] * 12))
+            total = sum(values)
         if total == 0 and not any(values) and not _active_in_year(item, year):
             continue
         row = {
