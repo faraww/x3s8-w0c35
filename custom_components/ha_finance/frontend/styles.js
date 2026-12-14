@@ -414,9 +414,18 @@ button.cat-tx-row:hover .row-edit, button.tx-row:hover .row-edit, .open .row-edi
 .flow { position: relative; }
 .flow svg { display: block; overflow: visible; max-width: 100%; }
 .flow .ribbon { opacity: .38; transition: opacity .15s; }
+.flow .ribbon { cursor: pointer; }
 .flow .ribbon:hover { opacity: .6; }
-.flow .ribbon.dim { opacity: .08; }
-.flow .node { cursor: pointer; }
+.flow .ribbon.dim { opacity: .07; }
+.flow .ribbon.hot { opacity: .72; }
+.flow .node { cursor: pointer; transition: opacity .15s; }
+.flow .node.dim, .flow text.dim { opacity: .3; }
+.flow .node.on rect:first-child { stroke: var(--haf-text); stroke-width: 1.5; }
+.flow-trace { margin-top: 10px; padding: 10px 12px; border-radius: 12px; background: var(--haf-hover); display: flex; flex-direction: column; gap: 6px; }
+.ft-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.ft-head .num { margin-right: auto; }
+.ft-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 13px; }
+.ft-row .chip { cursor: default; }
 .flow text { fill: var(--haf-text); font-size: 12px; pointer-events: none; }
 .flow .f-name { font-weight: 500; }
 .flow .f-val { fill: var(--haf-text2); font-size: 11px; font-variant-numeric: tabular-nums; }
