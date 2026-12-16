@@ -24,6 +24,7 @@ COMMANDS = [
     "delete_amount", "set_override", "save_transaction", "delete_transaction",
     "export", "import", "seed_defaults",
     "set_tax", "tax_review", "tax_export", "import_transactions", "rules", "save_rule", "delete_rule", "import_runs", "import_lines", "search", "patch_item", "bulk_assign", "batch",
+    "balances", "save_balance", "delete_balance", "balance_moves",
     "recurring", "recurring_adopt", "dismiss", "amazon_match", "amazon_apply",
 ]
 

@@ -548,6 +548,29 @@ button.tx-row.open { background: var(--haf-hover); }
 .imp-row { padding: 8px 4px; border-bottom: 1px solid var(--haf-divider); }
 .imp-row.open { background: color-mix(in srgb, var(--haf-warn) 8%, transparent); }
 .imp-row.dup { opacity: .6; }
+.bal-acc { border-top: 1px solid var(--haf-divider); }
+.bal-head { display: flex; align-items: center; gap: 10px; width: 100%; border: 0; background: none; text-align: left; color: inherit; font: inherit; padding: 10px 2px; cursor: pointer; }
+.bal-head .tx-main { flex: 1; min-width: 0; }
+.bal-head ha-icon { --mdc-icon-size: 18px; color: var(--haf-text2); }
+.bal-diff { font-weight: 600; white-space: nowrap; padding: 1px 8px; border-radius: 999px; font-size: 13px; }
+.bal-diff.good { color: var(--haf-good); background: color-mix(in srgb, var(--haf-good) 12%, transparent); }
+.bal-diff.bad { color: var(--haf-critical, #db4437); background: color-mix(in srgb, var(--haf-critical, #db4437) 12%, transparent); }
+.bal-body { padding: 0 2px 10px; display: flex; flex-direction: column; gap: 10px; }
+.bal-sum { display: flex; flex-direction: column; gap: 2px; font-size: 13px; }
+.bal-months { width: 100%; font-size: 13px; margin-top: 6px; }
+.bal-months td, .bal-months th { padding: 4px 6px; }
+.bal-moves { padding: 4px 0 8px !important; }
+.bal-move { display: grid; grid-template-columns: 52px 1fr auto; gap: 8px; align-items: center; padding: 4px 6px; border-top: 1px dashed var(--haf-divider); }
+.bal-list { display: flex; flex-wrap: wrap; gap: 6px; }
+.bal-list .chip { display: inline-flex; align-items: center; gap: 4px; }
+.bal-list .btn.icon { --mdc-icon-size: 14px; padding: 0; min-width: 0; height: auto; }
+.bal-form { margin-top: 10px; flex-wrap: wrap; }
+.bal-form input[type=date] { flex: 0 0 auto; }
+@media (max-width: 520px) {
+  .bal-months th:nth-child(2), .bal-months td:nth-child(2), .bal-months th:nth-child(4), .bal-months td:nth-child(4) { display: none; }
+  .bal-months td, .bal-months th { padding: 4px 3px; }
+  .bal-move { grid-template-columns: 44px 1fr auto; padding: 4px 2px; }
+}
 .rec-row { padding: 10px 4px; border-top: 1px solid var(--haf-divider); }
 .rec-head { display: flex; gap: 10px; align-items: baseline; }
 .rec-head .tx-main { flex: 1; min-width: 0; }

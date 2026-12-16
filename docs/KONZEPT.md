@@ -164,6 +164,13 @@ Tabellen: `categories` (Bereiche), `persons`, `accounts`, `items` (Posten), `ite
 - Ausgaben: Suche über alle Monate, Zuordnung einer Buchung direkt in der Liste ändern.
 - Zählweisen heißen „gleichmäßig verteilt“ und „wann abgebucht“.
 
+## Stand 0.4.27 (Kontostand zum Stichtag)
+
+- Schema 9: `account_balances` (Konto, Stichtag, Stand in Cent; Stand am Ende des Tages, gleicher Tag ersetzt), in Export/Import.
+- `balances.py`: Bewegungen eines Kontos im Zeitraum (start, end]: Buchungen des Kontos (ohne Konto: Konto des Postens; alle Bereiche, auch „nicht auswerten“), Umbuchungs-Posten mit Ist-Wert (item_overrides, Datum der Importzeile, sonst Monatsanfang), ohne Ist mit Plan, sobald der Monat begonnen hat (`plan: true`, als „nur geplant“ ausgewiesen). Je Paar von Ständen: errechnet, Abweichung, Monatsübersicht; dazu der errechnete Stand heute.
+- Befehle `balances`, `save_balance`, `delete_balance`, `balance_moves`. Karte „Kontostand abgleichen“ unter dem Geldfluss (folgt dem Kontofilter).
+- Geldfluss: Antippen eines Stroms oder Elements klappt die Buchungen darunter gleich auf.
+
 ## Stand 0.4.26 (PDF, Händler, Lernen, Abos, Amazon)
 
 - PDF: `readPdfs` in `frontend/ocr.js` (pdf.js 6 im Ordner `ocr/`) nimmt die Textebene mit Position; Seiten ohne Text werden gezeichnet und per Texterkennung gelesen. `parseRows(…, dense)` wertet Tabellen ohne Abstände aus (Zeilen ohne Betrag gehören zur Buchung darüber), erkennt Soll/Haben-Spalten und nachgestelltes S/H/−; `checkBalance` vergleicht Anfangs- und Endstand mit der Summe, dreht ein einzelnes fehlendes Vorzeichen um oder markiert alles als unsicher. PDF-Zeilen sind `origin: "ocr"` (lockerer Abgleich ±3 Tage).

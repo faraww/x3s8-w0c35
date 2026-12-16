@@ -19,6 +19,7 @@ Monatliche Kosten erfassen und über das Jahr nach Bereichen auswerten, lokal in
 - **Lernen aus Zuordnungen**: Vorschläge aus der häufigsten bisherigen Zuordnung desselben Vertrags bzw. Händlers, mit Sicherheit (sicher, wahrscheinlich, unsicher); unsichere stehen unter „Zu prüfen“
 - **Wiederkehrende Zahlungen**: Abos und Verträge ohne Posten (gleicher Händler oder Vertrag, ähnlicher Betrag, fester Rhythmus) erscheinen unter Posten und lassen sich als Posten anlegen, einem Posten zuordnen oder ausblenden
 - **Amazon-Bestellverlauf**: Datenanfrage-ZIP oder CSV einlesen; passende Abbuchungen (Bestellnummer, sonst Betrag und Datum) bekommen die Artikel in die Notiz und wahlweise eine Zuordnung. Es entsteht keine neue Buchung
+- **Kontostand abgleichen**: echten Kontostand zu einem Stichtag eintragen; zwischen zwei Ständen rechnet das Modul Einnahmen, Ausgaben und Umbuchungen nach und zeigt die Abweichung je Monat mit den Buchungen
 - **Regeln beim Import**: „Regel“ gilt sofort für gleiche Gegenparteien in derselben Liste; am Ende Liste aller Umsätze mit Zuordnung
 - **PIN-Schutz** (4 Ziffern, serverseitig geprüft) für geteilte Geräte; im Kiosk-Modus immer aktiv
 - Daten in SQLite unter `/config/ha_finance/finance.db` (Teil der HA-Sicherung), Export/Import als JSON
