@@ -163,3 +163,12 @@ Tabellen: `categories` (Bereiche), `persons`, `accounts`, `items` (Posten), `ite
 - Übersicht: laufender Monat mit Fortschrittsbalken, Karte „Zu erledigen“, Ringdiagramm der Bereiche, Umschalter Diagramm/Tabelle. Vier Reiter (Übersicht, Ausgaben, Posten, Einstellungen); Steuer liegt in den Einstellungen.
 - Ausgaben: Suche über alle Monate, Zuordnung einer Buchung direkt in der Liste ändern.
 - Zählweisen heißen „gleichmäßig verteilt“ und „wann abgebucht“.
+
+## Stand 0.4.25 (Import aus Bildschirmfotos)
+
+- Import im Kiosk (Home-Panel) freigeschaltet: Kontoauszug importieren, Zuordnung ändern, Regeln. Der JSON-Import (ersetzt alles) bleibt der Seitenleiste vorbehalten.
+- Bildschirmfotos: `frontend/ocr.js` (Tesseract 7, LSTM, SIMD, Sprachdaten `deu` best_int) liest Wörter mit Position, `frontend/ocr-parse.js` bildet daraus Zeilen, Einträge (Abstand) und Buchungen: Betrag (Vorzeichen oder Farbe grün/rot), Datum (Überschrift oder je Buchung, auch „Heute“/„Gestern“, Jahr ergänzt), Name und Untertitel. Kontostand/Saldo-Zeilen werden ignoriert. Mehrere Fotos: je Buchung zählt die höchste Anzahl in einem einzelnen Foto (Überlappung).
+- Doppelt-Schutz: Foto-Zeilen tragen `origin: "ocr"`, ihr Schlüssel beginnt mit `ocr:`. Zwischen Foto- und anderen importierten Buchungen gilt „ähnlich“ bei gleicher Summe, gleichem Konto und ±3 Tagen (sonst gleicher Tag).
+- Schema 7: Tabelle `import_transfers` (Schlüssel, Posten, Monat, Betrag, Konto). Aktion `transfer` im Import setzt den Monatswert des Umbuchungs-Postens auf die Summe der Zeilen (abgebendes Konto zuerst, sonst empfangendes). Vorschlag bei eigener IBAN mit passendem Posten oder per Regel auf einen Umbuchungs-Posten.
+- Dateien der Texterkennung unter `custom_components/ha_finance/ocr/`, ausgeliefert unter `/ha_finance_static/ocr/` mit Cache.
+

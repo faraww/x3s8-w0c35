@@ -1,6 +1,6 @@
 """Zuordnungsvorschläge für Kontobuchungen (reine Funktionen, ohne Home Assistant).
 
-Reihenfolge: eigene Umbuchung (IBAN) → Regel → frühere Buchung derselben Gegenpartei
+Reihenfolge: eigene Umbuchung (IBAN, mit passendem Umbuchungs-Posten als Ist-Wert) → Regel → frühere Buchung derselben Gegenpartei
 → Postenname in Gegenpartei oder Verwendungszweck. Nichts davon schreibt; der Import
 übernimmt nur, was im Panel freigegeben wurde.
 """
@@ -51,6 +51,7 @@ def suggest(rows: list[dict], data: dict, rules: list[dict]) -> list[dict]:
             if tx.get("type") == TYPE_EXPENSE and tx.get("amount", 0) < 0:
                 refunds[key] = tx
 
+    transfers = [i for i in items if i.get("active", True) and i.get("type") == TYPE_TRANSFER]
     candidates = []
     for item in items:
         if not item.get("active", True) or item.get("type") == TYPE_TRANSFER:
@@ -72,14 +73,27 @@ def suggest(rows: list[dict], data: dict, rules: list[dict]) -> list[dict]:
 
         own = own_ibans.get(_iban(row.get("counterparty_iban")))
         if own is not None and own.get("id") != row.get("account_id"):
-            out.update(source="transfer", action="skip", reason=f"Umbuchung mit {own['name']}")
+            acc = row.get("account_id")
+            pair = (acc, own["id"]) if tx_type == TYPE_EXPENSE else (own["id"], acc)
+            plan = next((t for t in transfers if (t.get("account_id"), t.get("target_account_id")) == pair), None)
+            if plan is not None:
+                out.update(source="transfer", action="transfer", item_id=plan["id"],
+                           reason=f"Umbuchung mit {own['name']}: „{plan['name']}“")
+            else:
+                out.update(source="transfer", action="skip", reason=f"Umbuchung mit {own['name']}")
             result.append(out)
             continue
 
         rule = next((r for r in sorted_rules if cp and _contains_word(cp, r["pattern"])), None)
         if rule is not None:
             item = item_by_id.get(rule["item_id"])
-            if rule["action"] == "skip":
+            if item is not None and item.get("type") == TYPE_TRANSFER:
+                if row.get("account_id") in (item.get("account_id"), item.get("target_account_id")):
+                    out.update(source="rule", action="transfer", item_id=item["id"],
+                               reason=f"Regel „{rule['pattern']}“: Umbuchung")
+                    result.append(out)
+                    continue
+            elif rule["action"] == "skip":
                 out.update(source="rule", action="skip", reason=f"Regel „{rule['pattern']}“: überspringen")
             elif tx_type == TYPE_INCOME and item is None and rule["category_id"]:
                 # Erstattung/Rückgabe: Gutschrift im Bereich, mindert die Ausgaben

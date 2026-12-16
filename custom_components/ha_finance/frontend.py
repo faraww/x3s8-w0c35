@@ -20,6 +20,9 @@ from .const import (
 )
 
 FRONTEND_DIR = Path(__file__).parent / "frontend"
+# Texterkennung (groß, ändert sich selten): eigener, unversionierter Pfad, damit der Browser sie behält.
+# Das Panel lädt sie relativ zu sich selbst als ../ocr/.
+OCR_DIR = Path(__file__).parent / "ocr"
 _REGISTERED_KEY = f"{DOMAIN}_static_paths"
 
 
@@ -51,6 +54,12 @@ async def async_register_frontend(hass: HomeAssistant, version: str) -> None:
             [StaticPathConfig(url, str(FRONTEND_DIR), cache_headers=False)]
         )
         registered.add(url)
+    ocr_url = f"{STATIC_URL_BASE}/ocr"
+    if ocr_url not in registered and OCR_DIR.is_dir():
+        await hass.http.async_register_static_paths(
+            [StaticPathConfig(ocr_url, str(OCR_DIR), cache_headers=True)]
+        )
+        registered.add(ocr_url)
 
     frontend.async_remove_panel(hass, PANEL_URL_PATH, warn_if_unknown=False)
     await panel_custom.async_register_panel(

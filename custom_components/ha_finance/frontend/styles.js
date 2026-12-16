@@ -554,10 +554,29 @@ button.tx-row.open { background: var(--haf-hover); }
 .imp-choice select { flex: 1; min-width: 200px; max-width: 460px; }
 .imp-note { margin-top: 4px; }
 .imp-foot { margin-top: 12px; }
+.imp-source { margin-bottom: 10px; }
+.imp-source button { display: inline-flex; align-items: center; gap: 6px; }
+.imp-source ha-icon { --mdc-icon-size: 18px; }
+.imp-pick { display: inline-flex; align-items: center; gap: 6px; align-self: flex-start; }
+.imp-pick.disabled { opacity: .5; pointer-events: none; }
+.imp-progress { display: flex; flex-direction: column; gap: 4px; margin: 8px 0; }
+.imp-progress .bar { height: 4px; border-radius: 2px; background: var(--haf-divider); overflow: hidden; }
+.imp-progress .bar span { display: block; height: 100%; background: var(--haf-accent); transition: width .3s; }
+.imp-ocr { max-height: 52vh; overflow-y: auto; border-top: 1px solid var(--haf-divider); }
+.imp-ocr-row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; padding: 6px 4px; border-bottom: 1px solid var(--haf-divider); }
+.imp-ocr-row.unsure, .imp-ocr-row.open { background: color-mix(in srgb, var(--haf-warn) 10%, transparent); }
+.imp-ocr-row input[type="date"] { width: 9.5em; }
+.imp-ocr-row input.grow { flex: 1 1 140px; min-width: 0; }
+.imp-ocr-row input.amount { width: 6.5em; text-align: right; font-variant-numeric: tabular-nums; }
+.imp-ocr-row .sign { font-weight: 700; font-size: 18px; color: var(--haf-text2); }
+.imp-ocr-row .sign.income { color: var(--haf-good); }
+.imp-ocr-note { flex-basis: 100%; padding-left: 2px; overflow-wrap: anywhere; }
 .ok { color: var(--haf-good); vertical-align: -4px; }
 .iban-input { max-width: 230px; font-variant-numeric: tabular-nums; }
 
 @media (max-width: 720px) {
+  .imp-ocr-row input.grow { flex-basis: 100%; order: -1; }
+  .imp-ocr-row input[type="date"] { flex: 1 1 auto; width: auto; }
   .cats-wrap { grid-template-columns: 1fr; gap: 8px; }
   .up-top { grid-template-columns: 1fr; gap: 10px; }
   .up-row { grid-template-columns: 1fr 80px; }

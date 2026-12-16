@@ -17,9 +17,10 @@ from typing import Any
 
 from .analysis import KIND_CASH, KIND_FIXED, KIND_VARIABLE, TYPE_EXPENSE, TYPE_INCOME, TYPE_TRANSFER
 
-SCHEMA_VERSION = 6
+SCHEMA_VERSION = 7
 EXPORT_FORMAT = "ha_finance"
 EXPORT_VERSION = 1
+TRANSFER_NOTE = "aus Kontoimport"
 
 _MONTH_RE = re.compile(r"^\d{4}-(0[1-9]|1[0-2])$")
 _DATE_RE = re.compile(r"^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$")
@@ -210,7 +211,15 @@ def import_fingerprint(row: dict) -> str:
             str(row.get("date")), str(row.get("amount")), str(row.get("type", TYPE_EXPENSE)),
             str(row.get("account_id")), _norm_text(row.get("counterparty")), _norm_text(row.get("note")),
         ])
-    return hashlib.sha1(base.encode("utf-8")).hexdigest()[:24]
+    digest = hashlib.sha1(base.encode("utf-8")).hexdigest()[:24]
+    # aus Bildschirmfotos gelesen (Texterkennung): eigener Präfix, damit spätere Vergleiche
+    # großzügiger sind (Datum und Text können vom CSV der Bank abweichen)
+    return f"ocr:{digest}" if row.get("origin") == "ocr" else digest
+
+
+def _loose(key: Any) -> bool:
+    """Schlüssel einer per Texterkennung erfassten Buchung."""
+    return isinstance(key, str) and key.startswith("ocr:")
 
 
 def normalize_iban(value: Any) -> str | None:
@@ -314,6 +323,16 @@ class Storage:
             # einmalige/unregelmäßige Posten: keine Hochrechnung in Prognosen
             conn.execute("ALTER TABLE items ADD COLUMN irregular INTEGER NOT NULL DEFAULT 0")
             conn.execute("PRAGMA user_version = 6")
+        if version < 7:
+            # Kontoimport: eigene Umbuchungen als Ist-Wert eines Umbuchungs-Postens (je Zeile gemerkt,
+            # damit der Monatswert die Summe der Zeilen ist und ein Konto pro Umbuchung zählt)
+            conn.execute(
+                "CREATE TABLE IF NOT EXISTS import_transfers ("
+                "key TEXT PRIMARY KEY, item_id INTEGER NOT NULL REFERENCES items(id) ON DELETE CASCADE, "
+                "month TEXT NOT NULL, date TEXT NOT NULL, amount INTEGER NOT NULL, account_id INTEGER, "
+                "created_at TEXT NOT NULL)"
+            )
+            conn.execute("PRAGMA user_version = 7")
         conn.commit()
 
     @property
@@ -858,7 +877,7 @@ class Storage:
                 "INSERT INTO import_runs(at, account_id, file_name, first_date, last_date, rows, imported, "
                 "duplicates, skipped, user) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (_now(), account_id, str(file_name or "")[:200], dates[0] if dates else None,
-                 dates[-1] if dates else None, len(rows), counts.get("imported", 0) + counts.get("linked", 0),
+                 dates[-1] if dates else None, len(rows), counts.get("imported", 0) + counts.get("linked", 0) + counts.get("transfers", 0),
                  counts.get("duplicate", 0), counts.get("skipped", 0), user),
             )
             self._commit()
@@ -931,7 +950,9 @@ class Storage:
             used: set[int] = set()
             seen: dict[str, int] = {}
             report = []
-            counts = {"new": 0, "duplicate": 0, "similar": 0, "imported": 0, "linked": 0, "skipped": 0}
+            counts = {"new": 0, "duplicate": 0, "similar": 0, "imported": 0, "linked": 0, "skipped": 0,
+                      "transfers": 0}
+            touched: set[int] = set()  # Umbuchungs-Posten, deren Monatswerte neu berechnet werden
             c.execute("BEGIN")
             self._batch = True
             try:
@@ -961,8 +982,10 @@ class Storage:
                                 tx["account_id"] is None or row.get("account_id") is None
                                 or tx["account_id"] == row.get("account_id")
                             )
+                            loose = _loose(tx["import_key"]) or row.get("origin") == "ocr"
                             if (tx["import_key"] is None and gap <= SIMILAR_DAYS) or (
-                                tx["import_key"] is not None and gap == 0 and same_acc
+                                tx["import_key"] is not None and same_acc
+                                and (gap == 0 or (loose and gap <= SIMILAR_DAYS))
                             ):
                                 entry["status"] = "similar"
                                 entry["existing"] = _brief(tx)
@@ -979,7 +1002,12 @@ class Storage:
                             "category_id": row.get("category_id"), "person_id": row.get("person_id"),
                             "tax": row.get("tax"), "action": "skip" if action == "skip" else "assign",
                         })
-                    if action == "skip":
+                    if action == "transfer":
+                        self._import_transfer(row, key, index)
+                        touched.add(int(row["item_id"]))
+                        counts["transfers"] += 1
+                        entry["result"] = "transfer"
+                    elif action == "skip":
                         c.execute(
                             "INSERT INTO import_keys(key, first_seen, tx_id, status) VALUES (?, ?, NULL, 'skipped')",
                             (key, _now()),
@@ -1023,6 +1051,8 @@ class Storage:
                         entry["id"] = tx_id
                     else:
                         entry["result"] = "held"  # ähnlich: wartet auf Entscheidung
+                for item_id in touched:
+                    self._sync_transfer_overrides(item_id)
             except Exception:
                 c.rollback()
                 raise
@@ -1030,6 +1060,60 @@ class Storage:
                 self._batch = False
             c.commit()
             return {"dry_run": dry_run, "counts": counts, "rows": report}
+
+    def _import_transfer(self, row: dict, key: str, index: int) -> None:
+        """Eine Kontozeile als Ist-Wert eines Umbuchungs-Postens merken (innerhalb von import_transactions)."""
+        c = self._c
+        item_id = self._ref("items", row.get("item_id"), f"Zeile {index + 1}: Posten")
+        item = c.execute(
+            "SELECT type, account_id, target_account_id FROM items WHERE id=?", (item_id,)
+        ).fetchone() if item_id is not None else None
+        if item is None or item["type"] != TYPE_TRANSFER:
+            raise ValidationError(f"Zeile {index + 1}: Umbuchungs-Posten erwartet")
+        account_id = row.get("account_id")
+        if account_id is not None and account_id not in (item["account_id"], item["target_account_id"]):
+            raise ValidationError(f"Zeile {index + 1}: Umbuchung betrifft dieses Konto nicht")
+        c.execute(
+            "INSERT INTO import_transfers(key, item_id, month, date, amount, account_id, created_at) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?)",
+            (key, item_id, row["date"][:7], row["date"], abs(row["amount"]), account_id, _now()),
+        )
+        c.execute(
+            "INSERT INTO import_keys(key, first_seen, tx_id, status) VALUES (?, ?, NULL, 'transfer')",
+            (key, _now()),
+        )
+
+    def _sync_transfer_overrides(self, item_id: int) -> None:
+        """Monatswerte eines Umbuchungs-Postens aus den importierten Zeilen.
+
+        Je Monat zählt nur eine Seite: das abgebende Konto, wenn von dort Zeilen importiert sind,
+        sonst das empfangende. So wird eine Umbuchung nicht doppelt gezählt, wenn beide Kontoauszüge
+        importiert werden.
+        """
+        c = self._c
+        item = c.execute("SELECT account_id, target_account_id FROM items WHERE id=?", (item_id,)).fetchone()
+        sums: dict[str, dict[Any, int]] = {}
+        for r in c.execute(
+            "SELECT month, account_id, SUM(amount) AS total FROM import_transfers WHERE item_id=? "
+            "GROUP BY month, account_id", (item_id,)
+        ):
+            sums.setdefault(r["month"], {})[r["account_id"]] = r["total"]
+        for month, by_acc in sums.items():
+            if item["account_id"] in by_acc:
+                total = by_acc[item["account_id"]]
+            elif item["target_account_id"] in by_acc:
+                total = by_acc[item["target_account_id"]]
+            else:
+                total = sum(by_acc.values())
+            c.execute(
+                "INSERT INTO item_overrides(item_id, month, amount, note) VALUES (?, ?, ?, ?) "
+                "ON CONFLICT(item_id, month) DO UPDATE SET amount=excluded.amount, note=excluded.note",
+                (item_id, month, total, TRANSFER_NOTE),
+            )
+
+    def import_transfers(self) -> list[dict]:
+        with self._lock:
+            return [dict(r) for r in self._c.execute("SELECT * FROM import_transfers ORDER BY date, key")]
 
     # ---------------------------------------------------------- import/export
     def export_data(self) -> dict:
@@ -1046,6 +1130,7 @@ class Storage:
             **snap,
             "import_keys": self._import_keys(),
             "import_rules": self.rules(),
+            "import_transfers": self.import_transfers(),
         }
 
     def _import_keys(self) -> list[dict]:
@@ -1064,7 +1149,7 @@ class Storage:
             self._batch = True
             try:
                 for table in (
-                    "import_rules", "import_keys", "transactions", "item_overrides", "item_amounts", "items",
+                    "import_transfers", "import_rules", "import_keys", "transactions", "item_overrides", "item_amounts", "items",
                     "accounts", "persons", "categories",
                 ):
                     c.execute(f"DELETE FROM {table}")
@@ -1121,6 +1206,16 @@ class Storage:
                         "INSERT OR IGNORE INTO import_keys(key, first_seen, tx_id, status) VALUES (?, ?, ?, ?)",
                         (str(k["key"]), k.get("first_seen") or _now(), tx_map.get(k.get("tx_id")),
                          k.get("status") or "imported"),
+                    )
+                for t in payload.get("import_transfers", []):
+                    item_id = maps["item"].get(t.get("item_id"))
+                    if item_id is None:
+                        continue
+                    c.execute(
+                        "INSERT OR IGNORE INTO import_transfers(key, item_id, month, date, amount, account_id, "
+                        "created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                        (str(t["key"]), item_id, t["month"], t["date"], int(t["amount"]),
+                         maps["account"].get(t.get("account_id")), t.get("created_at") or _now()),
                     )
             except Exception:
                 c.rollback()
