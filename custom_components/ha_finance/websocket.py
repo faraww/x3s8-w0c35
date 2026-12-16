@@ -24,6 +24,7 @@ COMMANDS = [
     "delete_amount", "set_override", "save_transaction", "delete_transaction",
     "export", "import", "seed_defaults",
     "set_tax", "tax_review", "tax_export", "import_transactions", "rules", "save_rule", "delete_rule", "import_runs", "import_lines", "search", "patch_item", "bulk_assign", "batch",
+    "recurring", "recurring_adopt", "dismiss", "amazon_match", "amazon_apply",
 ]
 
 _REGISTERED_KEY = f"{DOMAIN}_ws_registered"

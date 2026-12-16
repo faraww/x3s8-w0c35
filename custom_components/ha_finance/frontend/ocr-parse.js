@@ -1,4 +1,4 @@
-// Umsätze aus der Texterkennung eines Bildschirmfotos (Banking-App, Online-Banking) lesen.
+// Umsätze aus der Texterkennung eines Bildschirmfotos (Banking-App, Online-Banking) oder dem Text eines PDF-Kontoauszugs lesen.
 // Reine Funktionen ohne Browser, damit sie sich ohne Texterkennung prüfen lassen.
 
 const MONTHS = {
@@ -7,11 +7,16 @@ const MONTHS = {
   nov: 11, november: 11, dez: 12, dezember: 12,
 };
 // Betrag: optionales Vorzeichen, Tausenderpunkte, Komma und zwei Nachkommastellen, optional € / EUR
-const AMOUNT_RE = /(^|[^\d,.])([+\-−–]?)\s?(\d{1,3}(?:[.\s']\d{3})+|\d+)\s?,\s?(\d{2})(?!\d)\s?(€|EUR|E|C)?/g;
-const NUM_DATE_RE = /(?<!\d)(\d{1,2})\.\s?(\d{1,2})\.(?:\s?(\d{4}|\d{2}))?(?![\d,])/;
+// nachgestelltes Vorzeichen wie in Kontoauszügen: "23,45-", "23,45 S" (Soll), "23,45 H" (Haben)
+const AMOUNT_RE = /(^|[^\d,.])([+\-−–]?)\s?(\d{1,3}(?:[.\s']\d{3})+|\d+)\s?,\s?(\d{2})(?!\d)\s?(€|EUR|E|C)?(?:\s?([-−–+]|S|H)(?![A-Za-zÄÖÜäöü\d]))?/g;
+const NUM_DATE_RE = /(?<!\d)(\d{1,2})\.\s?(\d{1,2})\.(?:\s?(\d{4}|\d{2})(?![\d,.]))?(?![\d,])/;
+const NUM_DATE_ALL = new RegExp(NUM_DATE_RE.source, "g");
 const WORD_DATE_RE = /(?<!\d)(\d{1,2})\.?\s+([A-Za-zÄÖÜäöü]{3,9})\.?(?:\s+(\d{4}))?/;
 const RELATIVE_RE = /\b(heute|gestern|vorgestern)\b/i;
-const IGNORE_RE = /kontostand|saldo|verfügbar|verfugbar|guthaben|kreditrahmen|dispo|vorgemerkt gesamt|summe/i;
+const IGNORE_RE = /kontostand|saldo|verfügbar|verfugbar|guthaben|kreditrahmen|dispo|vorgemerkt gesamt|summe|übertrag|uebertrag|kontoauszug nr|seite \d+ von/i;
+// Spaltenköpfe für getrennte Ausgangs- und Eingangsspalten
+const OUT_HEAD = /^(soll|belastung|lastschrift(en)?|ausgang|ausgaben|abgang)$/i;
+const IN_HEAD = /^(haben|gutschrift(en)?|eingang|einnahmen|zugang)$/i;
 const PENDING_RE = /vorgemerkt|ausstehend|in bearbeitung/i;
 
 const iso = (y, m, d) => `${y}-${String(m).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
@@ -67,11 +72,28 @@ export function findAmount(text) {
     const whole = m[3].replace(/[.\s']/g, "");
     const cents = Number(whole) * 100 + Number(m[4]);
     if (!cents) continue;
-    const sign = m[2] === "+" ? "+" : m[2] ? "-" : "";
+    const tail = m[6] || "";
+    const sign = m[2] === "+" || tail === "+" || tail === "H" ? "+" : m[2] || tail ? "-" : "";
     const start = m.index + m[1].length;
     last = { cents, sign, euro: !!m[5], start, end: m.index + m[0].length };
   }
   return last;
+}
+
+/** Alle Datumsangaben (Zahlenform) aus einem Text entfernen, z. B. Buchungs- und Wertstellungstag. */
+const withoutDates = (text) => text.replace(NUM_DATE_ALL, " ");
+
+/** Jüngstes vollständiges Datum (mit Jahr) der Zeilen: Bezug für Daten ohne Jahr in Kontoauszügen. */
+export function referenceDate(rows, today) {
+  let best = null;
+  for (const r of rows) {
+    for (const m of r.text.matchAll(NUM_DATE_ALL)) {
+      if (!m[3]) continue;
+      const d = withYear(Number(m[1]), Number(m[2]), Number(m[3]), today);
+      if (d && d <= today && (!best || d > best)) best = d;
+    }
+  }
+  return best || today;
 }
 
 const clean = (text) =>
@@ -147,7 +169,30 @@ export function groupEntries(rows) {
  * options.today: JJJJ-MM-TT, options.width: Bildbreite, options.colorOf(bbox) -> "income"|"expense"|null
  * Ergebnis: [{date|null, amount (Cent), type, counterparty, note, pending, sure}]
  */
-export function parseRows(rows, { today, width = 0, colorOf = null } = {}) {
+const EXPENSE_WORD_RE = /\b(lastschrift|kartenzahlung|dauerauftrag|abbuchung|kartenumsatz|bargeldauszahlung|geldautomat)\b/i;
+const INCOME_WORD_RE = /\b(gutschrift|gehalt|lohn|bezüge|erstattung|zahlungseingang|kindergeld|rente)\b/i;
+
+export function parseRows(rows, { today, width = 0, colorOf = null, dense = false } = {}) {
+  today = referenceDate(rows, today);
+  // getrennte Spalten Soll/Haben: Lage der Spaltenköpfe merken
+  let outX = null;
+  let inX = null;
+  for (const r of rows) {
+    const o = r.spans.find((sp) => OUT_HEAD.test(r.text.slice(sp.start, sp.end).trim()));
+    const n = r.spans.find((sp) => IN_HEAD.test(r.text.slice(sp.start, sp.end).trim()));
+    if (o && n) {
+      outX = (o.bbox.x0 + o.bbox.x1) / 2;
+      inX = (n.bbox.x0 + n.bbox.x1) / 2;
+      break;
+    }
+  }
+  const byColumn = (row, amount) => {
+    if (outX == null) return null;
+    const box = boxOf(row, amount.start, amount.end);
+    if (!box) return null;
+    const x = (box.x0 + box.x1) / 2;
+    return Math.abs(x - inX) < Math.abs(x - outX) ? "income" : "expense";
+  };
   const entries = groupEntries(rows).map((list) => {
     const lines = list.map((row) => {
       const ignore = IGNORE_RE.test(row.text);
@@ -156,13 +201,18 @@ export function parseRows(rows, { today, width = 0, colorOf = null } = {}) {
       const isAmount = amount && (amount.euro || amount.sign || !width || amount.start > row.text.length * 0.5);
       return { row, ignore, amount: isAmount ? amount : null, date: findDate(row.text, today) };
     });
-    return { lines, amounts: lines.filter((l) => l.amount), ignore: lines.some((l) => l.ignore) };
+    const amounts = lines.filter((l) => l.amount);
+    // Eintrag nur aus Kontostand/Übertrag: Betrag steht in eigener Zeile neben der Beschriftung
+    const ignore = lines.some((l) => l.ignore);
+    const skip = ignore && !dense && amounts.length === lines.filter((l) => l.ignore).length;
+    return { lines, amounts, ignore, skip };
   });
-  const first = entries.findIndex((e) => e.amounts.length && !e.ignore);
+  const first = entries.findIndex((e) => e.amounts.length && !e.skip);
   if (first < 0) return [];
   // Aufbau: Datum als Überschrift über den Buchungen oder Datum in jeder Buchung
   const headerLayout = entries.slice(0, first).some((e) => !e.amounts.length && e.lines.some((l) => l.date));
 
+  const minusMarked = entries.some((e) => e.amounts.some((l) => l.amount.sign === "-"));
   const out = [];
   let header = null;
   for (const e of entries) {
@@ -171,9 +221,18 @@ export function parseRows(rows, { today, width = 0, colorOf = null } = {}) {
       if (d && !e.ignore) header = d.date.date;
       continue;
     }
-    if (e.ignore && e.amounts.length === e.lines.filter((l) => l.ignore).length) continue;
-    // mehrere Beträge in einem Eintrag (Zeilen ohne Abstand, z. B. Online-Banking-Tabelle): je Betragszeile eine Buchung
-    const groups = e.amounts.length > 1 ? e.lines.filter((l) => l.amount).map((l) => [l]) : [e.lines];
+    if (e.skip) continue;
+    // mehrere Beträge in einem Eintrag (Zeilen ohne Abstand, z. B. Kontoauszug als Tabelle): je Betragszeile eine Buchung,
+    // Zeilen ohne Betrag (Verwendungszweck) gehören zur Buchung darüber
+    let groups = [e.lines];
+    if (e.amounts.length > 1 || dense) {
+      groups = [];
+      for (const l of e.lines) {
+        if (l.amount || !groups.length) groups.push([l]);
+        else if (!l.ignore) groups[groups.length - 1].push(l);
+      }
+      groups = groups.filter((g) => g.some((l) => l.amount));
+    }
     for (const lines of groups) {
       const amountLine = lines.find((l) => l.amount);
       const { amount } = amountLine;
@@ -189,11 +248,16 @@ export function parseRows(rows, { today, width = 0, colorOf = null } = {}) {
           cut(l.date.start, l.date.end);
         }
         if (PENDING_RE.test(text)) pending = true;
-        text = clean(text);
+        text = clean(withoutDates(text));
         if (text && /[A-Za-zÄÖÜäöü]{2}/.test(text)) texts.push(text);
       }
-      let type = amount.sign === "+" ? "income" : amount.sign === "-" ? "expense" : null;
+      let type = byColumn(amountLine.row, amount) || (amount.sign === "+" ? "income" : amount.sign === "-" ? "expense" : null);
       if (!type && colorOf) type = colorOf(boxOf(amountLine.row, amount.start, amount.end));
+      const words = texts.join(" ");
+      if (!type && EXPENSE_WORD_RE.test(words)) type = "expense";
+      if (!type && INCOME_WORD_RE.test(words)) type = "income";
+      // Kontoauszug mit Minus vor Ausgaben: Beträge ohne Vorzeichen sind Eingänge
+      if (!type && dense && minusMarked) type = "income";
       const counterparty = texts[0] || "";
       out.push({
         date: date || (headerLayout ? header : null),
@@ -206,7 +270,36 @@ export function parseRows(rows, { today, width = 0, colorOf = null } = {}) {
       });
     }
   }
+  if (dense) out.check = checkBalance(rows, out);
   return out;
+}
+
+const BALANCE_RE = /kontostand|saldo|alter stand|neuer stand/i;
+
+/**
+ * Kontoauszug: Anfangs- und Endstand gegen die Summe der Buchungen prüfen. Fehlt genau ein Vorzeichen
+ * (Texterkennung), wird diese Buchung umgedreht; passt es sonst nicht, werden alle Buchungen als unsicher markiert.
+ */
+function checkBalance(rows, out) {
+  const stands = [];
+  for (const r of rows) {
+    if (!BALANCE_RE.test(r.text)) continue;
+    const a = findAmount(withoutDates(r.text));
+    if (a) stands.push(a.sign === "-" ? -a.cents : a.cents);
+  }
+  if (stands.length < 2 || !out.length) return null;
+  const start = stands[0];
+  const end = stands[stands.length - 1];
+  const signed = (b) => (b.type === "income" ? b.amount : -b.amount);
+  const diff = end - start - out.reduce((n, b) => n + signed(b), 0);
+  if (diff === 0) return { ok: true, start, end };
+  const flips = out.filter((b) => -2 * signed(b) === diff);
+  if (flips.length === 1) {
+    flips[0].type = flips[0].type === "income" ? "expense" : "income";
+    return { ok: true, start, end, fixed: 1 };
+  }
+  for (const b of out) b.sure = false;
+  return { ok: false, start, end, diff };
 }
 
 const norm = (t) => String(t || "").toLowerCase().replace(/[^a-z0-9äöüß]+/g, "");

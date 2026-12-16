@@ -548,14 +548,30 @@ button.tx-row.open { background: var(--haf-hover); }
 .imp-row { padding: 8px 4px; border-bottom: 1px solid var(--haf-divider); }
 .imp-row.open { background: color-mix(in srgb, var(--haf-warn) 8%, transparent); }
 .imp-row.dup { opacity: .6; }
+.rec-row { padding: 10px 4px; border-top: 1px solid var(--haf-divider); }
+.rec-head { display: flex; gap: 10px; align-items: baseline; }
+.rec-head .tx-main { flex: 1; min-width: 0; }
+.rec-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; align-items: center; }
+.rec-actions .grow { flex: 1 1 160px; min-width: 0; }
+.rec-actions select { flex: 0 1 auto; max-width: 100%; }
+.imp-amazon .imp-head .check { margin-right: 6px; }
+.imp-row.unsure { box-shadow: inset 3px 0 0 color-mix(in srgb, var(--haf-warn) 70%, transparent); }
+.imp-conf { display: inline-block; padding: 0 7px; margin-right: 4px; border-radius: 999px; font-size: .78rem; line-height: 1.5;
+  border: 1px solid var(--haf-divider); }
+.imp-conf.sicher { color: var(--haf-good, #2e7d32); border-color: color-mix(in srgb, var(--haf-good, #2e7d32) 45%, transparent); }
+.imp-conf.unsicher { color: var(--haf-warn); border-color: color-mix(in srgb, var(--haf-warn) 50%, transparent); }
 .imp-head { display: flex; gap: 12px; align-items: center; }
 .imp-head .tx-main { flex: 1; min-width: 0; }
 .imp-choice { display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: center; margin-top: 6px; }
 .imp-choice select { flex: 1; min-width: 200px; max-width: 460px; }
 .imp-note { margin-top: 4px; }
 .imp-foot { margin-top: 12px; }
-.imp-source { margin-bottom: 10px; }
-.imp-source button { display: inline-flex; align-items: center; gap: 6px; }
+.imp-source { margin-bottom: 10px; display: flex; max-width: 100%; }
+.imp-source button { display: inline-flex; align-items: center; justify-content: center; gap: 6px; flex: 1 1 auto; min-width: 0; }
+@media (max-width: 520px) {
+  .imp-source button { padding-left: 6px; padding-right: 6px; }
+  .imp-source ha-icon { display: none; }
+}
 .imp-source ha-icon { --mdc-icon-size: 18px; }
 .imp-pick { display: inline-flex; align-items: center; gap: 6px; align-self: flex-start; }
 .imp-pick.disabled { opacity: .5; pointer-events: none; }

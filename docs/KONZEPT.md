@@ -164,6 +164,15 @@ Tabellen: `categories` (Bereiche), `persons`, `accounts`, `items` (Posten), `ite
 - Ausgaben: Suche über alle Monate, Zuordnung einer Buchung direkt in der Liste ändern.
 - Zählweisen heißen „gleichmäßig verteilt“ und „wann abgebucht“.
 
+## Stand 0.4.26 (PDF, Händler, Lernen, Abos, Amazon)
+
+- PDF: `readPdfs` in `frontend/ocr.js` (pdf.js 6 im Ordner `ocr/`) nimmt die Textebene mit Position; Seiten ohne Text werden gezeichnet und per Texterkennung gelesen. `parseRows(…, dense)` wertet Tabellen ohne Abstände aus (Zeilen ohne Betrag gehören zur Buchung darüber), erkennt Soll/Haben-Spalten und nachgestelltes S/H/−; `checkBalance` vergleicht Anfangs- und Endstand mit der Summe, dreht ein einzelnes fehlendes Vorzeichen um oder markiert alles als unsicher. PDF-Zeilen sind `origin: "ocr"` (lockerer Abgleich ±3 Tage).
+- `merchant.py`: Händler aus Gegenpartei und Zweck (Zahlungsdienst, Karten- und Buchungsart, Filialnummer, bekannte Händler), Gläubiger-ID und Mandatsreferenz. Regeln gelten für den Händler; die Gegenpartei nur ohne Zahlungsdienst. Neue Regeln aus dem Import heißen wie der Händler (`rule_pattern`).
+- `matching.py`: gelernte Zuordnungen je Schlüssel (Vertrag, Gläubiger, Händler, Gegenpartei), häufigste gewinnt; `confidence` 0..1 und `confidence_label`. Ähnlicher Händler (gemeinsames Wort, einheitliche Zuordnung) als schwacher Vorschlag.
+- `recurring.py` + Befehle `recurring`, `recurring_adopt`, `dismiss`: Rhythmus 1/2/3/6/12 Monate, mindestens 3 (halb-/jährlich 2) Buchungen, noch aktiv; Buchungen fester Posten zählen nicht.
+- `amazon.py` + Befehle `amazon_match`, `amazon_apply`: Lieferungen (im Browser aus `Retail.OrderHistory*.csv` bzw. CSV mit Bestellnummer/Datum/Betrag gelesen, ZIP per DecompressionStream) gegen Ausgaben: Bestellnummer + Betrag, sonst Amazon-Buchung mit gleichem Betrag zwischen Bestellung und 12 Tagen nach Versand, sonst ganze Bestellung. Schreibt nur Notiz und Zuordnung.
+- Schema 8: Tabellen `dismissed` und `amazon_links` (je Lieferung und Buchung nur einmal), beide in Export/Import.
+
 ## Stand 0.4.25 (Import aus Bildschirmfotos)
 
 - Import im Kiosk (Home-Panel) freigeschaltet: Kontoauszug importieren, Zuordnung ändern, Regeln. Der JSON-Import (ersetzt alles) bleibt der Seitenleiste vorbehalten.
