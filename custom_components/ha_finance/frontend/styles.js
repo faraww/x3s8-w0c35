@@ -576,7 +576,9 @@ button.tx-row.open { background: var(--haf-hover); }
 
 @media (max-width: 720px) {
   .imp-ocr-row input.grow { flex-basis: 100%; order: -1; }
-  .imp-ocr-row input[type="date"] { flex: 1 1 auto; width: auto; }
+  .imp-ocr-row input[type="date"] { flex: 1 1 0; width: auto; min-width: 0; }
+  .imp-ocr-row input.amount { width: 5.6em; }
+  .imp-ocr-row .btn.icon { width: 34px; padding-left: 0; padding-right: 0; justify-content: center; }
   .cats-wrap { grid-template-columns: 1fr; gap: 8px; }
   .up-top { grid-template-columns: 1fr; gap: 10px; }
   .up-row { grid-template-columns: 1fr 80px; }
