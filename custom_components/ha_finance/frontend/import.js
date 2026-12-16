@@ -3,6 +3,7 @@
 import { computed, reactive, ref } from "./vendor/vue.esm-browser.prod.js";
 import { decode, detect, parseCsv, preambleIbans, toBookings } from "./csv.js";
 import { dateLabel, displayName, euro, monthLabel, parseEuro, todayIso } from "./format.js";
+import { AmazonImport } from "./amazon.js";
 
 const COLUMN_LABELS = {
   date: "Datum", amount: "Betrag", debit: "Soll", credit: "Haben",
@@ -16,12 +17,13 @@ const STATUS = {
 };
 
 export const ImportView = {
+  components: { AmazonImport },
   props: { store: { type: Object, required: true } },
   emits: ["close"],
   setup(props, { emit }) {
     const s = props.store;
     const step = ref("file"); // file | review | done
-    const source = ref("csv"); // csv | pdf | photo (pdf und photo teilen die Liste der gelesenen Zeilen)
+    const source = ref("csv"); // csv | pdf | photo | amazon (pdf und photo teilen die Liste der gelesenen Zeilen)
     const photo = reactive({ busy: false, status: "", part: 0, shots: [], lines: [], error: "", supported: true });
     const file = reactive({ name: "", rows: [], det: null, accountId: null, error: "" });
     const parsed = computed(() => (file.det ? toBookings(file.rows, file.det) : { bookings: [], dropped: 0 }));
@@ -125,7 +127,7 @@ export const ImportView = {
     })));
     const removeLine = (i) => photo.lines.splice(i, 1);
     const clearPhotos = () => Object.assign(photo, { shots: [], lines: [], error: "" });
-    const bookings = computed(() => (source.value !== "csv" ? photoBookings.value : parsed.value.bookings));
+    const bookings = computed(() => (source.value === "pdf" || source.value === "photo" ? photoBookings.value : parsed.value.bookings));
     const shotWord = computed(() => {
       const n = photo.shots.length;
       const pdfs = photo.shots.filter((x) => x.pdf).length;
@@ -304,7 +306,7 @@ export const ImportView = {
   <div class="haf-dialog-bg" @click.self="emit('close')">
     <div class="haf-dialog import" role="dialog" aria-modal="true">
       <header>
-        <h2>Kontoauszug importieren</h2>
+        <h2>{{ source === 'amazon' && step === 'file' ? 'Amazon-Bestellverlauf' : 'Kontoauszug importieren' }}</h2>
         <button class="btn icon" @click="emit('close')" aria-label="Schließen"><ha-icon icon="mdi:close"></ha-icon></button>
       </header>
 
@@ -312,15 +314,17 @@ export const ImportView = {
         <div class="seg imp-source">
           <button :class="{ on: source === 'csv' }" @click="source = 'csv'"><ha-icon icon="mdi:file-delimited-outline"></ha-icon>CSV</button>
           <button :class="{ on: source === 'pdf' }" @click="source = 'pdf'"><ha-icon icon="mdi:file-pdf-box"></ha-icon>PDF</button>
-          <button :class="{ on: source === 'photo' }" @click="source = 'photo'"><ha-icon icon="mdi:cellphone-screenshot"></ha-icon>Bildschirmfotos</button>
+          <button :class="{ on: source === 'photo' }" @click="source = 'photo'"><ha-icon icon="mdi:cellphone-screenshot"></ha-icon>Fotos</button>
+          <button :class="{ on: source === 'amazon' }" @click="source = 'amazon'"><ha-icon icon="mdi:package-variant-closed"></ha-icon>Amazon</button>
         </div>
         <p v-if="source === 'csv'" class="muted small">CSV-Export der Umsätze aus dem Online-Banking. Jede Buchung wird gegen alles Erfasste geprüft;
           nichts wird übernommen, bevor du die Zuordnung freigibst.</p>
         <p v-else-if="source === 'pdf'" class="muted small">Kontoauszug als PDF aus dem Online-Banking, gern mehrere. Eingescannte Seiten
           werden per Texterkennung gelesen; alles bleibt auf diesem Gerät. Stimmt die Summe nicht mit dem Kontostand überein, wird es gemeldet.</p>
-        <p v-else class="muted small">Bildschirmfotos der Umsatzliste aus der Banking-App, gern mehrere, auch überlappend. Der Text wird
+        <AmazonImport v-if="source === 'amazon'" :store="s" @close="emit('close')"></AmazonImport>
+        <p v-else-if="source === 'photo'" class="muted small">Bildschirmfotos der Umsatzliste aus der Banking-App, gern mehrere, auch überlappend. Der Text wird
           auf diesem Gerät gelesen, die Bilder verlassen es nicht. Prüfe die gelesenen Zeilen, bevor du weitergehst.</p>
-        <div class="haf-form">
+        <div v-if="source !== 'amazon'" class="haf-form">
           <label v-if="source === 'csv'" class="wide">Datei<input type="file" accept=".csv,.txt,text/csv" @change="pick" /></label>
           <label v-else-if="source === 'pdf'" class="wide">PDF
             <span class="btn file imp-pick" :class="{ disabled: photo.busy }"><ha-icon icon="mdi:file-pdf-box"></ha-icon>{{ photo.lines.length ? 'Weitere PDFs wählen' : 'PDF wählen' }}
@@ -337,7 +341,7 @@ export const ImportView = {
             </select>
           </label>
         </div>
-        <template v-if="source !== 'csv'">
+        <template v-if="source === 'pdf' || source === 'photo'">
           <div v-if="photo.busy" class="imp-progress"><span class="muted small">{{ photo.status }}</span>
             <span class="bar"><span :style="{ width: Math.round(photo.part * 100) + '%' }"></span></span></div>
           <div v-if="photo.error" class="error">{{ photo.error }}</div>
@@ -380,7 +384,7 @@ export const ImportView = {
             </tr></tbody>
           </table>
         </template>
-        <div class="row">
+        <div v-if="source !== 'amazon'" class="row">
           <span class="spacer"></span>
           <button class="btn primary" :disabled="!file.accountId || !bookings.length || busy || photo.busy || (source === 'csv' && !file.det)" @click="check">Prüfen</button>
         </div>

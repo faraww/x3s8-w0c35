@@ -14,6 +14,11 @@ Monatliche Kosten erfassen und über das Jahr nach Bereichen auswerten, lokal in
 - **Kontoimport mit Dubletten-Prüfung** (Befehl `import_transactions`): jede Zeile wird gegen alles bisher Erfasste geprüft, auch gegen gelöschte Buchungen und archivierte Posten
 - **Import aus Bildschirmfotos** der Banking-App: Texterkennung im Browser (Tesseract, Deutsch), die Bilder verlassen das Gerät nicht. Mehrere, auch überlappende Fotos werden zusammengeführt; gelesene Zeilen lassen sich vor der Prüfung korrigieren. Per Foto erfasste Buchungen erkennt ein späterer CSV-Import wieder (±3 Tage, gleiche Summe, gleiches Konto) und schlägt Verknüpfen vor
 - **Umbuchungen im Import**: eigene Umbuchungen auf einen Umbuchungs-Posten buchen (Ist-Wert im Monat); je Monat zählt nur eine Seite, auch wenn beide Kontoauszüge importiert werden
+- **Import aus PDF-Kontoauszügen**: Text mit Position direkt aus dem PDF, eingescannte Seiten per Texterkennung; Soll/Haben-Spalten und nachgestellte Vorzeichen werden erkannt, Anfangs- und Endstand gegen die Summe geprüft
+- **Händlerkennung**: „PAYPAL *SPOTIFY“, „Kartenzahlung VISA REWE MARKT 4711“, „SumUp *Bäckerei“ oder „PayPal … Ihr Einkauf bei X“ ergeben den eigentlichen Händler; Lastschriften werden über Gläubiger-ID und Mandatsreferenz als Vertrag erkannt
+- **Lernen aus Zuordnungen**: Vorschläge aus der häufigsten bisherigen Zuordnung desselben Vertrags bzw. Händlers, mit Sicherheit (sicher, wahrscheinlich, unsicher); unsichere stehen unter „Zu prüfen“
+- **Wiederkehrende Zahlungen**: Abos und Verträge ohne Posten (gleicher Händler oder Vertrag, ähnlicher Betrag, fester Rhythmus) erscheinen unter Posten und lassen sich als Posten anlegen, einem Posten zuordnen oder ausblenden
+- **Amazon-Bestellverlauf**: Datenanfrage-ZIP oder CSV einlesen; passende Abbuchungen (Bestellnummer, sonst Betrag und Datum) bekommen die Artikel in die Notiz und wahlweise eine Zuordnung. Es entsteht keine neue Buchung
 - **Regeln beim Import**: „Regel“ gilt sofort für gleiche Gegenparteien in derselben Liste; am Ende Liste aller Umsätze mit Zuordnung
 - **PIN-Schutz** (4 Ziffern, serverseitig geprüft) für geteilte Geräte; im Kiosk-Modus immer aktiv
 - Daten in SQLite unter `/config/ha_finance/finance.db` (Teil der HA-Sicherung), Export/Import als JSON

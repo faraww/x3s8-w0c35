@@ -13,7 +13,7 @@ from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta, timezone
 from typing import Any, Callable
 
-from . import analysis, matching
+from . import amazon, analysis, matching, recurring
 from .pin import PinGuard, PinLockedError, valid_pin_format
 from .storage import Storage, ValidationError
 
@@ -110,6 +110,11 @@ class FinanceCore:
             "rules": _Command(self._rules),
             "save_rule": _Command(self._save_rule, writes=True),
             "delete_rule": _Command(self._delete_rule, writes=True),
+            "recurring": _Command(self._recurring),
+            "recurring_adopt": _Command(self._recurring_adopt, writes=True),
+            "dismiss": _Command(self._dismiss, writes=True),
+            "amazon_match": _Command(self._amazon_match),
+            "amazon_apply": _Command(self._amazon_apply, writes=True),
         }
 
     # ------------------------------------------------------------- plumbing
@@ -456,6 +461,41 @@ class FinanceCore:
         self.storage.log_import(data.get("account_id"), data.get("file_name"), rows, result["counts"], caller.name)
         return {"counts": result["counts"], "rows": len(rows)}
 
+    def _recurring(self, data: dict, caller: Caller) -> dict:
+        """Wiederkehrende Zahlungen ohne festen Posten (Abos, Verträge) als Vorschläge."""
+        dismissed = {d["key"] for d in self.storage.dismissed("recurring")}
+        found = recurring.detect(self.storage.snapshot(), self.today(), dismissed)
+        return {"suggestions": found, "dismissed": len(dismissed)}
+
+    def _recurring_adopt(self, data: dict, caller: Caller) -> dict:
+        """Vorschlag übernehmen: neuen Posten anlegen (item) oder vorhandenen (item_id) und die Buchungen zuordnen."""
+        item_id = data.get("item_id")
+        if item_id is None:
+            item = data.get("item")
+            if not isinstance(item, dict):
+                raise ValidationError("item oder item_id angeben")
+            item_id = self.storage.save_item({**item, "id": None})
+        count = self.storage.assign_transactions(data.get("tx_ids") or [], item_id)
+        return {"id": item_id, "count": count}
+
+    def _dismiss(self, data: dict, caller: Caller) -> dict:
+        kind = data.get("kind") or "recurring"
+        if kind not in ("recurring",):
+            raise ValidationError("kind: recurring")
+        self.storage.dismiss(data.get("key"), kind, undo=bool(data.get("undo")))
+        return {}
+
+    def _amazon_match(self, data: dict, caller: Caller) -> dict:
+        """Amazon-Lieferungen (im Browser aus dem Bestellverlauf gelesen) vorhandenen Buchungen zuordnen."""
+        try:
+            shipments = amazon.validate(data.get("shipments"))
+        except ValueError as err:
+            raise ValidationError(str(err)) from err
+        return amazon.match(shipments, self.storage.snapshot(), self.storage.amazon_links())
+
+    def _amazon_apply(self, data: dict, caller: Caller) -> dict:
+        return self.storage.apply_amazon(data.get("links"), user=caller.name)
+
     def _rules(self, data: dict, caller: Caller) -> list[dict]:
         return self.storage.rules()
 
@@ -655,4 +695,8 @@ def _log_details(name: str, data: dict) -> dict:
         return {"account_id": data.get("account_id"), "file_name": data.get("file_name")}
     if name == "import_transactions":
         return {"rows": len(data.get("rows") or []), "dry_run": data.get("dry_run") is not False}
+    if name == "amazon_apply":
+        return {"links": len(data.get("links") or [])}
+    if name == "recurring_adopt":
+        return {"item_id": data.get("item_id"), "tx": len(data.get("tx_ids") or [])}
     return {k: v for k, v in data.items() if k not in ("payload", "pin")}

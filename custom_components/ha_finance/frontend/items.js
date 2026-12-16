@@ -4,6 +4,7 @@ import {
   MONTHS, remember, amountAt, currentMonthKey, euro, intervalLabel, monthLabel, monthlyEquivalent, parseEuro, plain,
 } from "./format.js";
 import { ItemTx } from "./itemtx.js";
+import { RecurringCard } from "./recurring.js";
 
 const TYPES = [
   { value: "expense", label: "Ausgaben" },
@@ -12,7 +13,7 @@ const TYPES = [
 ];
 
 export const ItemList = {
-  components: { ItemTx },
+  components: { ItemTx, RecurringCard },
   props: { store: { type: Object, required: true } },
   setup(props) {
     const s = props.store;
@@ -185,6 +186,8 @@ export const ItemList = {
       </button>
     </div>
     <div v-if="filterLabel" class="haf-filter">Filter: {{ filterLabel }} <button class="btn text" @click="s.itemFilter = null">aufheben</button></div>
+
+    <RecurringCard v-if="type !== 'transfer' && !query && !s.itemFilter" :store="s" :type="type"></RecurringCard>
 
     <section v-for="g in groups" :key="String(g.id)" class="haf-card">
       <header class="fold" :class="{ shut: !isOpen(g) }" @click="toggleGroup(g)">

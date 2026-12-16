@@ -17,7 +17,7 @@ from typing import Any
 
 from .analysis import KIND_CASH, KIND_FIXED, KIND_VARIABLE, TYPE_EXPENSE, TYPE_INCOME, TYPE_TRANSFER
 
-SCHEMA_VERSION = 7
+SCHEMA_VERSION = 8
 EXPORT_FORMAT = "ha_finance"
 EXPORT_VERSION = 1
 TRANSFER_NOTE = "aus Kontoimport"
@@ -333,6 +333,17 @@ class Storage:
                 "created_at TEXT NOT NULL)"
             )
             conn.execute("PRAGMA user_version = 7")
+        if version < 8:
+            # ausgeblendete Vorschläge (wiederkehrende Zahlungen) und verknüpfte Amazon-Lieferungen
+            conn.execute(
+                "CREATE TABLE IF NOT EXISTS dismissed (key TEXT PRIMARY KEY, kind TEXT NOT NULL, created_at TEXT NOT NULL)"
+            )
+            conn.execute(
+                "CREATE TABLE IF NOT EXISTS amazon_links ("
+                "key TEXT PRIMARY KEY, order_id TEXT NOT NULL, "
+                "tx_id INTEGER REFERENCES transactions(id) ON DELETE CASCADE, created_at TEXT NOT NULL)"
+            )
+            conn.execute("PRAGMA user_version = 8")
         conn.commit()
 
     @property
@@ -1116,6 +1127,87 @@ class Storage:
             return [dict(r) for r in self._c.execute("SELECT * FROM import_transfers ORDER BY date, key")]
 
     # ---------------------------------------------------------- import/export
+    # ------------------------------------------------- Vorschläge ausblenden
+    def dismissed(self, kind: str | None = None) -> list[dict]:
+        with self._lock:
+            sql = "SELECT * FROM dismissed" + (" WHERE kind=?" if kind else "") + " ORDER BY key"
+            return [dict(r) for r in self._c.execute(sql, (kind,) if kind else ())]
+
+    def dismiss(self, key: Any, kind: str, undo: bool = False) -> None:
+        key = _str(key, "Schlüssel", max_len=300)
+        with self._lock:
+            if undo:
+                self._c.execute("DELETE FROM dismissed WHERE key=?", (key,))
+            else:
+                self._c.execute("INSERT OR IGNORE INTO dismissed(key, kind, created_at) VALUES (?, ?, ?)", (key, kind, _now()))
+            self._commit()
+
+    def assign_transactions(self, tx_ids: list, item_id: Any) -> int:
+        """Buchungen einem Posten zuordnen (wiederkehrende Zahlung als Posten übernommen)."""
+        if not isinstance(tx_ids, list) or not tx_ids:
+            raise ValidationError("tx_ids: Liste erwartet")
+        with self._lock:
+            item_id = self._ref("items", item_id, "Posten")
+            item = self._c.execute("SELECT type, category_id, person_id FROM items WHERE id=?", (item_id,)).fetchone()
+            if item["type"] == TYPE_TRANSFER:
+                raise ValidationError("Umbuchungs-Posten bekommen keine Buchungen")
+            count = 0
+            for tx_id in tx_ids:
+                cur = self._c.execute(
+                    "UPDATE transactions SET item_id=?, category_id=?, person_id=COALESCE(?, person_id) "
+                    "WHERE id=? AND type=?",
+                    (item_id, item["category_id"], item["person_id"], int(tx_id), item["type"]),
+                )
+                count += cur.rowcount
+            self._commit()
+            return count
+
+    # ---------------------------------------------------------- Amazon
+    def amazon_links(self) -> list[dict]:
+        with self._lock:
+            return [dict(r) for r in self._c.execute("SELECT * FROM amazon_links ORDER BY key")]
+
+    def apply_amazon(self, links: list, user: str | None = None) -> dict:
+        """Amazon-Lieferungen an vorhandene Buchungen hängen: Artikel in die Notiz, wahlweise Zuordnung.
+        Legt nie eine Buchung an; jede Lieferung (key) und jede Buchung nur einmal."""
+        if not isinstance(links, list):
+            raise ValidationError("links: Liste erwartet")
+        done = 0
+        with self._lock:
+            c = self._c
+            c.execute("BEGIN")
+            self._batch = True
+            try:
+                for i, link in enumerate(links):
+                    key = _str(link.get("key"), f"Lieferung {i + 1}", max_len=200)
+                    tx_id = self._ref("transactions", link.get("tx_id"), "Buchung")
+                    if tx_id is None:
+                        raise ValidationError(f"Lieferung {i + 1}: Buchung fehlt")
+                    if c.execute("SELECT 1 FROM amazon_links WHERE key=? OR tx_id=?", (key, tx_id)).fetchone():
+                        continue
+                    note = _str(link.get("note"), "Notiz", required=False, max_len=300)
+                    c.execute("UPDATE transactions SET note=? WHERE id=?", (note, tx_id))
+                    item_id = self._ref("items", link.get("item_id"), "Posten")
+                    category_id = self._ref("categories", link.get("category_id"), "Bereich")
+                    if item_id is not None:
+                        row = c.execute("SELECT category_id FROM items WHERE id=?", (item_id,)).fetchone()
+                        c.execute("UPDATE transactions SET item_id=?, category_id=? WHERE id=?",
+                                  (item_id, row["category_id"], tx_id))
+                    elif category_id is not None:
+                        c.execute("UPDATE transactions SET item_id=NULL, category_id=? WHERE id=?", (category_id, tx_id))
+                    c.execute(
+                        "INSERT INTO amazon_links(key, order_id, tx_id, created_at) VALUES (?, ?, ?, ?)",
+                        (key, _str(link.get("order_id"), "Bestellnummer", max_len=40), tx_id, _now()),
+                    )
+                    done += 1
+            except Exception:
+                c.rollback()
+                raise
+            finally:
+                self._batch = False
+            c.commit()
+        return {"linked": done}
+
     def export_data(self) -> dict:
         snap = self.snapshot()
         for item in snap["items"]:
@@ -1131,6 +1223,8 @@ class Storage:
             "import_keys": self._import_keys(),
             "import_rules": self.rules(),
             "import_transfers": self.import_transfers(),
+            "dismissed": self.dismissed(),
+            "amazon_links": self.amazon_links(),
         }
 
     def _import_keys(self) -> list[dict]:
@@ -1149,7 +1243,7 @@ class Storage:
             self._batch = True
             try:
                 for table in (
-                    "import_transfers", "import_rules", "import_keys", "transactions", "item_overrides", "item_amounts", "items",
+                    "amazon_links", "dismissed", "import_transfers", "import_rules", "import_keys", "transactions", "item_overrides", "item_amounts", "items",
                     "accounts", "persons", "categories",
                 ):
                     c.execute(f"DELETE FROM {table}")
@@ -1207,6 +1301,14 @@ class Storage:
                         (str(k["key"]), k.get("first_seen") or _now(), tx_map.get(k.get("tx_id")),
                          k.get("status") or "imported"),
                     )
+                for d in payload.get("dismissed", []):
+                    c.execute("INSERT OR IGNORE INTO dismissed(key, kind, created_at) VALUES (?, ?, ?)",
+                              (str(d["key"]), str(d.get("kind") or ""), d.get("created_at") or _now()))
+                for a in payload.get("amazon_links", []):
+                    if tx_map.get(a.get("tx_id")) is None:
+                        continue
+                    c.execute("INSERT OR IGNORE INTO amazon_links(key, order_id, tx_id, created_at) VALUES (?, ?, ?, ?)",
+                              (str(a["key"]), str(a.get("order_id") or ""), tx_map[a["tx_id"]], a.get("created_at") or _now()))
                 for t in payload.get("import_transfers", []):
                     item_id = maps["item"].get(t.get("item_id"))
                     if item_id is None:
