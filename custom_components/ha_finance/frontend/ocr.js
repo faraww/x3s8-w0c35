@@ -2,7 +2,7 @@
 // die Bilder verlassen das Gerät nicht. Dateien unter ../ocr/ (frontend.py liefert sie aus).
 import { groupRows, mergeShots, parseRows } from "./ocr-parse.js";
 
-const OCR_VERSION = "7.0.0"; // Cache-Schlüssel der Dateien in ../ocr/
+const OCR_VERSION = "7.0.0-p6.5.438"; // Cache-Schlüssel der Dateien in ../ocr/ (Tesseract, pdf.js)
 const base = new URL("../ocr/", import.meta.url).href;
 const file = (name) => `${base}${name}?v=${OCR_VERSION}`;
 
@@ -47,14 +47,22 @@ async function loadImage(blob) {
 
 /** Bild vorbereiten: Graustufen, dunkle Darstellung umkehren, kleine Bilder vergrößern. */
 function prepare(img) {
+  if (img instanceof HTMLCanvasElement) return prepareCanvas(img);
+
   const scale = img.width < 900 ? 2 : 1;
   const w = Math.round(img.width * scale);
   const h = Math.round(img.height * scale);
   const canvas = document.createElement("canvas");
   canvas.width = w;
   canvas.height = h;
+  canvas.getContext("2d", { willReadFrequently: true }).drawImage(img, 0, 0, w, h);
+  return prepareCanvas(canvas);
+}
+
+function prepareCanvas(canvas) {
+  const w = canvas.width;
+  const h = canvas.height;
   const ctx = canvas.getContext("2d", { willReadFrequently: true });
-  ctx.drawImage(img, 0, 0, w, h);
   const original = ctx.getImageData(0, 0, w, h);
   const out = ctx.createImageData(w, h);
   const src = original.data;
@@ -116,17 +124,97 @@ export async function readScreenshots(files, { today, progress } = {}) {
     try {
       const img = await loadImage(f);
       const prep = prepare(img);
-      const { data } = await worker.recognize(prep.canvas, {}, { blocks: true, text: false });
-      const words = [];
-      for (const block of data.blocks || []) for (const par of block.paragraphs) for (const line of par.lines) {
-        for (const w of line.words) if (w.confidence > 5 || /^[+\-−–]$/.test(w.text)) words.push({ text: w.text, bbox: w.bbox });
-      }
+      const words = await recognize(worker, prep.canvas);
       const rows = groupRows(words);
       const list = parseRows(rows, { today, width: prep.width, colorOf: colorReader(prep) });
       lists.push(list);
       shots.push({ name: f.name, count: list.length });
     } catch (err) {
       shots.push({ name: f.name, count: 0, error: err?.message || String(err) });
+    } finally {
+      try { await task?.destroy(); } catch { /* egal */ }
+    }
+  }
+  say("", 1);
+  return { bookings: mergeShots(lists), shots };
+}
+
+async function recognize(worker, canvas) {
+  const { data } = await worker.recognize(canvas, {}, { blocks: true, text: false });
+  const words = [];
+  for (const block of data.blocks || []) for (const par of block.paragraphs) for (const line of par.lines) {
+    for (const w of line.words) if (w.confidence > 5 || /^[+\-−–]$/.test(w.text)) words.push({ text: w.text, bbox: w.bbox });
+  }
+  return words;
+}
+
+let pdfPromise = null;
+const getPdf = () => (pdfPromise ||= import(file("pdf.min.mjs")).then((pdfjs) => {
+  pdfjs.GlobalWorkerOptions.workerSrc = file("pdf.worker.min.mjs");
+  return pdfjs;
+}).catch((err) => { pdfPromise = null; throw err; }));
+
+const SCALE = 3; // PDF-Punkte -> Rechenpixel (Schwellen der Zeilenbildung passen dann wie bei Fotos)
+
+/**
+ * PDF-Kontoauszüge lesen: Text mit Position aus dem PDF; Seiten ohne Text (eingescannt) per Texterkennung.
+ * Gibt {bookings, shots: [{name, count, pages, scanned, error}]} zurück.
+ */
+export async function readPdfs(files, { today, progress } = {}) {
+  const say = (text, part) => progress?.(text, part);
+  say("PDF wird geöffnet …", 0);
+  const pdfjs = await getPdf();
+  const lists = [];
+  const shots = [];
+  let worker = null;
+  for (let fi = 0; fi < files.length; fi++) {
+    const f = files[fi];
+    let task = null;
+    try {
+      task = pdfjs.getDocument({ data: new Uint8Array(await f.arrayBuffer()), isEvalSupported: false });
+      const doc = await task.promise;
+      const words = [];
+      let offset = 0;
+      let scanned = 0;
+      let width = 0;
+      for (let p = 1; p <= doc.numPages; p++) {
+        say(`${f.name}: Seite ${p} von ${doc.numPages} …`, (fi + (p - 1) / doc.numPages) / files.length);
+        const page = await doc.getPage(p);
+        const vp = page.getViewport({ scale: SCALE });
+        width = Math.max(width, vp.width);
+        const content = await page.getTextContent();
+        const items = content.items.filter((it) => it.str && it.str.trim());
+        if (items.map((it) => it.str).join("").length >= 40) {
+          for (const it of items) {
+            const [x, y] = vp.convertToViewportPoint(it.transform[4], it.transform[5]);
+            const hgt = Math.max(Math.hypot(it.transform[2], it.transform[3]), it.height || 0) * SCALE;
+            const wid = (it.width || 0) * SCALE;
+            words.push({ text: it.str.trim(), bbox: { x0: x, y0: y - hgt + offset, x1: x + wid, y1: y + offset } });
+          }
+        } else {
+          // eingescannt: Seite zeichnen und lesen
+          scanned++;
+          if (!worker) worker = await getWorker((m) => { if (/load/.test(m.status || "")) say("Texterkennung wird geladen …", 0); });
+          const canvas = document.createElement("canvas");
+          const sv = page.getViewport({ scale: 2.5 });
+          canvas.width = Math.round(sv.width);
+          canvas.height = Math.round(sv.height);
+          await page.render({ canvasContext: canvas.getContext("2d"), viewport: sv, canvas }).promise;
+          const k = SCALE / 2.5;
+          for (const w of await recognize(worker, prepare(canvas).canvas)) {
+            words.push({ text: w.text, bbox: { x0: w.bbox.x0 * k, y0: w.bbox.y0 * k + offset, x1: w.bbox.x1 * k, y1: w.bbox.y1 * k + offset } });
+          }
+        }
+        offset += vp.height + 200; // Abstand zwischen Seiten trennt die Einträge
+        page.cleanup();
+      }
+      const list = parseRows(groupRows(words), { today, width, dense: true });
+      lists.push(list);
+      shots.push({ name: f.name, count: list.length, pages: doc.numPages, scanned, check: list.check || null });
+    } catch (err) {
+      shots.push({ name: f.name, count: 0, error: /password/i.test(err?.name || err?.message || "") ? "PDF ist mit Passwort geschützt" : err?.message || String(err) });
+    } finally {
+      try { await task?.destroy(); } catch { /* egal */ }
     }
   }
   say("", 1);
