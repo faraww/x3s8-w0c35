@@ -199,7 +199,7 @@ export const SettingsView = {
       </form>
     </section>
 
-    <section v-if="!s.kiosk" class="haf-card">
+    <section class="haf-card">
       <header><h2>Zuordnungsregeln</h2><span class="muted">{{ rules.length }}</span></header>
       <div v-for="r in rules" :key="r.id" class="list-row">
         <span><b>{{ r.pattern }}</b> → {{ ruleTarget(r) }}<span v-if="r.tax === 1" class="tag tax">Steuer</span></span>
@@ -209,9 +209,10 @@ export const SettingsView = {
         Mit eingetragener IBAN erkennt der Import Umbuchungen zwischen euren Konten.</p>
     </section>
 
-    <section v-if="!s.kiosk" class="haf-card">
+    <section class="haf-card">
       <header><h2>Daten</h2></header>
-      <div class="row wrap"><button class="btn primary" @click="s.importOpen = true"><ha-icon icon="mdi:bank-transfer-in"></ha-icon>Kontoauszug importieren (CSV)</button></div>
+      <div class="row wrap"><button class="btn primary" @click="s.importOpen = true"><ha-icon icon="mdi:bank-transfer-in"></ha-icon>Kontoauszug importieren (CSV oder Bildschirmfotos)</button></div>
+      <template v-if="!s.kiosk">
       <div class="row wrap">
         <button class="btn" @click="exportData"><ha-icon icon="mdi:download"></ha-icon>Export (JSON)</button>
         <label class="btn file"><ha-icon icon="mdi:upload"></ha-icon>Import …<input ref="importFile" type="file" accept=".json,application/json" @change="pickFile" hidden /></label>
@@ -223,6 +224,7 @@ export const SettingsView = {
       </div>
       <p class="muted small">Die Datenbank liegt in <code>/config/ha_finance/finance.db</code> und ist Teil der Home-Assistant-Sicherung.
         PIN und Benutzer ohne PIN stellst du unter Einstellungen → Geräte &amp; Dienste → Haushaltsfinanzen → Konfigurieren ein.</p>
+      </template>
       <p class="muted small">Version {{ s.status?.version }}</p>
     </section>
     </template>

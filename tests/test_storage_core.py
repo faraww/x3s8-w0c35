@@ -604,3 +604,76 @@ def test_item_irregular_flag(storage):
     assert next(i for i in storage.snapshot()["items"] if i["id"] == iid)["irregular"] is True
     storage.patch_item(iid, {"irregular": False})
     assert next(i for i in storage.snapshot()["items"] if i["id"] == iid)["irregular"] is False
+
+
+def test_import_transfer_counts_once_as_actual(core, storage):
+    _cat, _p, acc, _ = _seed(storage)
+    alex = storage.save_account({"name": "Konto Alex", "kind": "private", "iban": "DE02120300000000202051"})
+    storage.save_account({"name": "Gemeinschaftskonto", "kind": "shared", "id": acc, "iban": "DE89370400440532013000"})
+    plan = storage.save_item({
+        "name": "Haushaltsgeld", "type": "transfer", "account_id": alex, "target_account_id": acc, "amount": 150000,
+    })
+    out_rows = [
+        {"date": "2026-03-01", "amount": 150000, "account_id": alex, "counterparty": "Gemeinschaft",
+         "counterparty_iban": "DE89370400440532013000"},
+        {"date": "2026-03-20", "amount": 20000, "account_id": alex, "counterparty": "Gemeinschaft",
+         "counterparty_iban": "DE89370400440532013000"},
+    ]
+    sug = [r["suggestion"] for r in core.dispatch("import_transactions", {"rows": out_rows}, TRUSTED)["rows"]]
+    assert all(s["action"] == "transfer" and s["item_id"] == plan for s in sug)
+    rows = [r | {"action": "transfer", "item_id": plan} for r in out_rows]
+    done = core.dispatch("import_transactions", {"rows": rows, "dry_run": False}, TRUSTED)
+    assert done["counts"]["transfers"] == 2
+    item = next(i for i in storage.snapshot()["items"] if i["id"] == plan)
+    assert item["overrides"] == {"2026-03": 170000}
+    # Gegenseite (Eingang auf dem Gemeinschaftskonto) zählt nicht noch einmal
+    in_rows = [{"date": "2026-03-02", "amount": 150000, "type": "income", "account_id": acc,
+                "counterparty": "Alex", "counterparty_iban": "DE02120300000000202051"}]
+    sug = core.dispatch("import_transactions", {"rows": in_rows}, TRUSTED)["rows"][0]["suggestion"]
+    assert sug["action"] == "transfer" and sug["item_id"] == plan
+    core.dispatch("import_transactions", {"rows": [in_rows[0] | {"action": "transfer", "item_id": plan}],
+                                          "dry_run": False}, TRUSTED)
+    item = next(i for i in storage.snapshot()["items"] if i["id"] == plan)
+    assert item["overrides"] == {"2026-03": 170000}
+    # gleiche Datei noch einmal: alles schon bekannt
+    again = core.dispatch("import_transactions", {"rows": out_rows}, TRUSTED)
+    assert again["counts"]["duplicate"] == 2
+    # Regel auf einen Umbuchungs-Posten (ohne IBAN)
+    storage.save_rule({"pattern": "Taschengeld Alex", "item_id": plan})
+    sug = core.dispatch("import_transactions", {"rows": [
+        {"date": "2026-04-01", "amount": 5000, "account_id": alex, "counterparty": "Taschengeld Alex"},
+    ]}, TRUSTED)["rows"][0]["suggestion"]
+    assert sug["action"] == "transfer" and sug["item_id"] == plan
+    # Umbuchung auf ein fremdes Konto wird abgelehnt
+    other = storage.save_account({"name": "Sparkonto"})
+    with pytest.raises(ValidationError):
+        core.dispatch("import_transactions", {"rows": [
+            {"date": "2026-04-02", "amount": 100, "account_id": other, "action": "transfer", "item_id": plan},
+        ], "dry_run": False}, TRUSTED)
+    # Export/Import behält die Zeilen
+    storage.import_data(storage.export_data())
+    assert len(storage.import_transfers()) == 3
+
+
+def test_ocr_rows_match_later_csv_within_days(core, storage):
+    cat, _p, acc, _ = _seed(storage)
+    ocr = {"date": "2026-05-04", "amount": 2345, "account_id": acc, "counterparty": "REWE Markt", "origin": "ocr",
+           "category_id": cat}
+    res = core.dispatch("import_transactions", {"rows": [ocr], "dry_run": False}, TRUSTED)
+    assert res["counts"]["imported"] == 1 and res["rows"][0]["key"].startswith("ocr:")
+    # zweites Bildschirmfoto, Text etwas anders gelesen: ähnlich, nicht neu
+    again = core.dispatch("import_transactions", {"rows": [ocr | {"counterparty": "REWE Markt GmbH"}]}, TRUSTED)
+    assert again["rows"][0]["status"] == "similar"
+    # später das CSV der Bank: anderes Buchungsdatum und Text, wird als schon erfasst erkannt
+    csv = {"date": "2026-05-06", "amount": 2345, "account_id": acc, "counterparty": "REWE SAGT DANKE 4711",
+           "note": "Kartenzahlung"}
+    dry = core.dispatch("import_transactions", {"rows": [csv]}, TRUSTED)
+    assert dry["rows"][0]["status"] == "similar"
+    link = dry["rows"][0]["existing"]["id"]
+    core.dispatch("import_transactions", {"rows": [csv | {"action": "link", "link_id": link}], "dry_run": False}, TRUSTED)
+    assert core.dispatch("import_transactions", {"rows": [csv]}, TRUSTED)["rows"][0]["status"] == "duplicate"
+    # gewöhnliche CSV-Zeilen bleiben streng (gleicher Tag)
+    csv2 = {"date": "2026-05-10", "amount": 999, "account_id": acc, "counterparty": "A"}
+    core.dispatch("import_transactions", {"rows": [csv2 | {"category_id": cat}], "dry_run": False}, TRUSTED)
+    later = core.dispatch("import_transactions", {"rows": [csv2 | {"date": "2026-05-12", "counterparty": "B"}]}, TRUSTED)
+    assert later["rows"][0]["status"] == "new"

@@ -1,7 +1,8 @@
-// Kontoauszug importieren: Datei einlesen, Zuordnung prüfen und freigeben, dann übernehmen.
+// Kontoauszug importieren: CSV-Datei oder Bildschirmfotos (Texterkennung auf dem Gerät) einlesen,
+// Zuordnung prüfen und freigeben, dann übernehmen.
 import { computed, reactive, ref } from "./vendor/vue.esm-browser.prod.js";
 import { decode, detect, parseCsv, preambleIbans, toBookings } from "./csv.js";
-import { dateLabel, displayName, euro, monthLabel } from "./format.js";
+import { dateLabel, displayName, euro, monthLabel, parseEuro, todayIso } from "./format.js";
 
 const COLUMN_LABELS = {
   date: "Datum", amount: "Betrag", debit: "Soll", credit: "Haben",
@@ -20,6 +21,8 @@ export const ImportView = {
   setup(props, { emit }) {
     const s = props.store;
     const step = ref("file"); // file | review | done
+    const source = ref("csv"); // csv | photo
+    const photo = reactive({ busy: false, status: "", part: 0, shots: [], lines: [], error: "", supported: true });
     const file = reactive({ name: "", rows: [], det: null, accountId: null, error: "" });
     const parsed = computed(() => (file.det ? toBookings(file.rows, file.det) : { bookings: [], dropped: 0 }));
     const range = computed(() => {
@@ -30,6 +33,22 @@ export const ImportView = {
     const filter = ref("open");
     const busy = ref(false);
     const result = ref(null);
+    const summary = ref([]);
+    const summaryFilter = ref("all");
+    // Ergebnisliste: Zuordnung in Worten
+    const assignment = (l) => {
+      if (l.result === "duplicate" || l.status === "duplicate") return "war schon erfasst";
+      if (l.result === "skipped") return "übersprungen";
+      if (l.result === "linked") return "mit vorhandener Buchung verknüpft";
+      if (l.result === "held") return "nicht übernommen (ähnliche Buchung vorhanden)";
+      const [kind, id] = (l.choice || ":").split(":");
+      if (kind === "t") return `Umbuchung: ${s.data?.items.find((i) => i.id === Number(id))?.name || ""}`;
+      if (kind === "i") return itemName(Number(id));
+      if (kind === "c") return `${l.type === "income" ? "Gutschrift" : "Einzelausgabe"} · ${s.data?.categories.find((c) => c.id === Number(id))?.name || ""}`;
+      return l.type === "income" ? "Einnahme ohne Posten" : "ohne Zuordnung";
+    };
+    const summaryShown = computed(() => summary.value.filter((l) =>
+      summaryFilter.value === "all" ? true : summaryFilter.value === "new" ? l.result === "imported" || l.result === "transfer" : !["imported", "transfer"].includes(l.result)));
     const bulkCat = ref(null);
 
     const pick = async (ev) => {
@@ -53,7 +72,56 @@ export const ImportView = {
       if (acc) file.accountId = acc.id;
     };
 
+    const pickPhotos = async (ev) => {
+      const files = [...(ev.target.files || [])];
+      ev.target.value = "";
+      if (!files.length) return;
+      Object.assign(photo, { busy: true, status: "Texterkennung wird geladen …", part: 0, error: "" });
+      try {
+        const { readScreenshots, ocrSupported } = await import("./ocr.js");
+        if (!ocrSupported()) {
+          photo.supported = false;
+          throw new Error("Dieses Gerät kann die Texterkennung nicht ausführen (Browser zu alt).");
+        }
+        const res = await readScreenshots(files, {
+          today: todayIso(),
+          progress: (text, part) => Object.assign(photo, { status: text, part }),
+        });
+        photo.shots = [...photo.shots, ...res.shots];
+        // neue Fotos zu den schon gelesenen: gleiche Buchungen nicht doppelt
+        const { mergeShots } = await import("./ocr-parse.js");
+        const merged = mergeShots([photo.lines.map(plainLine), res.bookings]);
+        photo.lines = merged.map(editLine);
+        if (!res.bookings.length) photo.error = "Auf den Bildern wurden keine Umsätze erkannt.";
+      } catch (err) {
+        photo.error = err?.message || String(err);
+      } finally {
+        photo.busy = false;
+      }
+    };
+    const editLine = (b) => reactive({
+      date: b.date || "", counterparty: b.counterparty || "", note: b.note || "", type: b.type,
+      amountText: b.amount ? (b.amount / 100).toFixed(2).replace(".", ",") : "", sure: b.sure !== false, pending: !!b.pending,
+    });
+    const plainLine = (l) => ({
+      date: l.date || null, amount: parseEuro(l.amountText) || 0, type: l.type, counterparty: l.counterparty,
+      note: l.note, sure: l.sure, pending: l.pending,
+    });
+    const photoOk = (l) => /^\d{4}-\d{2}-\d{2}$/.test(l.date) && (parseEuro(l.amountText) || 0) > 0;
+    const photoBookings = computed(() => photo.lines.filter(photoOk).map((l) => ({
+      date: l.date, amount: Math.abs(parseEuro(l.amountText)), type: l.type,
+      counterparty: l.counterparty.trim().slice(0, 200), counterparty_iban: "", note: l.note.trim().slice(0, 300), origin: "ocr",
+    })));
+    const removeLine = (i) => photo.lines.splice(i, 1);
+    const clearPhotos = () => Object.assign(photo, { shots: [], lines: [], error: "" });
+    const bookings = computed(() => (source.value === "photo" ? photoBookings.value : parsed.value.bookings));
+
     const items = computed(() => (s.data?.items || []).filter((i) => i.active && i.type !== "transfer"));
+    // Umbuchungs-Posten, die das gewählte Konto betreffen (Ist-Wert statt Plan im Monat)
+    const transferItems = computed(() => (s.data?.items || []).filter((i) =>
+      i.active && i.type === "transfer" && (i.account_id === file.accountId || i.target_account_id === file.accountId)));
+    const accountName = (id) => s.data?.accounts.find((a) => a.id === id)?.name || "?";
+    const transferLabel = (it) => `${it.name} (${accountName(it.account_id)} → ${accountName(it.target_account_id)})`;
     const itemsByCat = computed(() => {
       const groups = [];
       for (const c of s.data?.categories || []) {
@@ -64,13 +132,14 @@ export const ImportView = {
     });
     const incomeItems = computed(() => items.value.filter((i) => i.type === "income"));
 
-    const choiceOf = (sg) => (sg.action === "skip" ? "skip" : sg.item_id ? `i:${sg.item_id}` : sg.category_id ? `c:${sg.category_id}` : "");
+    const choiceOf = (sg) => (sg.action === "skip" ? "skip" : sg.action === "transfer" && sg.item_id ? `t:${sg.item_id}`
+      : sg.item_id ? `i:${sg.item_id}` : sg.category_id ? `c:${sg.category_id}` : "");
 
     const check = async () => {
       if (!file.accountId) return;
       busy.value = true;
       try {
-        const rows = parsed.value.bookings.map((b) => ({ ...b, account_id: file.accountId }));
+        const rows = bookings.value.map((b) => ({ ...b, account_id: file.accountId }));
         const res = await s.call("import_transactions", { rows });
         lines.value = res.rows.map((r, i) => {
           const sg = r.suggestion || {};
@@ -94,12 +163,15 @@ export const ImportView = {
 
     const needsChoice = (l) => l.status !== "duplicate" && l.type === "expense" && !l.choice;
     const counts = computed(() => {
-      const c = { total: lines.value.length, open: 0, duplicate: 0, similar: 0, skip: 0, import: 0, transfer: 0 };
+      const c = { total: lines.value.length, open: 0, duplicate: 0, similar: 0, skip: 0, import: 0, transfer: 0, booked: 0 };
       for (const l of lines.value) {
         if (l.status === "duplicate") c.duplicate++;
         else if (l.choice === "skip") c.skip++;
         else if (needsChoice(l)) c.open++;
-        else c.import++;
+        else {
+          c.import++;
+          if (l.choice.startsWith("t:")) c.booked++;
+        }
         if (l.status === "similar") c.similar++;
         if (l.suggestion.source === "transfer" && l.status !== "duplicate") c.transfer++;
       }
@@ -111,12 +183,38 @@ export const ImportView = {
       return lines.value.filter((l) => l.status !== "duplicate");
     });
 
+    // Vergleichsform der Gegenpartei (wie die Regeln im Server: ohne Ziffern, Satzzeichen, Rechtsform)
+    const partyKey = (text) => String(text || "").toLowerCase()
+      .replace(/\b(gmbh|ag|kg|se|ug|ohg|e\.?\s?v|s\.?\s?a\.?\s?r\.?\s?l|ltd|inc|co)\b\.?/g, " ")
+      .replace(/[^a-zäöüß]+/g, " ").trim();
+    const sameParty = (a, b) => {
+      const x = partyKey(a);
+      const y = partyKey(b);
+      return x.length >= 3 && y.length >= 3 && (x === y || x.startsWith(y + " ") || y.startsWith(x + " "));
+    };
     const onChoice = (l) => {
       // geänderte Zuordnung mit Gegenpartei: als Regel vormerken
       l.remember = !!l.counterparty && l.choice !== l.initial && l.choice !== "link" && l.choice !== "" && l.suggestion.source !== "transfer";
       const item = l.choice.startsWith("i:") ? items.value.find((i) => i.id === Number(l.choice.slice(2))) : null;
       if (item) l.person_id = item.person_id;
+      if (l.remember) spreadRule(l);
     };
+    // Regel sofort auf gleiche Gegenparteien derselben Liste anwenden (nur offene und unveränderte Vorschläge)
+    const spreadRule = (l) => {
+      if (!l.counterparty || !l.choice || l.choice === "link") return;
+      let n = 0;
+      for (const o of lines.value) {
+        if (o === l || o.status === "duplicate" || o.status === "similar" || o.type !== l.type) continue;
+        if (o.choice !== o.initial && o.choice !== "") continue; // von Hand gewählt: bleibt
+        if (!sameParty(o.counterparty, l.counterparty)) continue;
+        o.choice = l.choice;
+        o.person_id = l.person_id;
+        o.ruleFrom = label(l);
+        n++;
+      }
+      if (n) s.notify(`Regel auch für ${n} weitere ${n === 1 ? "Buchung" : "Buchungen"} in dieser Liste übernommen`);
+    };
+    const onRemember = (l) => { if (l.remember) spreadRule(l); };
     const applyBulk = () => {
       if (bulkCat.value == null) return;
       for (const l of lines.value) {
@@ -143,17 +241,21 @@ export const ImportView = {
         const base = {
           date: l.date, amount: l.amount, type: l.type, account_id: l.account_id, counterparty: l.counterparty,
           counterparty_iban: l.counterparty_iban, note: l.note, tax: l.tax, person_id: l.person_id,
+          ...(l.origin ? { origin: l.origin } : {}),
         };
         if (l.choice === "skip") return { ...base, action: "skip", remember: l.remember };
         if (l.choice === "link") return { ...base, action: "link", link_id: l.existing?.id };
         const [kind, id] = (l.choice || ":").split(":");
+        if (kind === "t") return { ...base, action: "transfer", item_id: Number(id), remember: l.remember };
         return {
           ...base, item_id: kind === "i" ? Number(id) : null, category_id: kind === "c" ? Number(id) : null,
           remember: l.remember, force: l.status === "similar", // bewusst als neue Buchung
         };
       });
       try {
-        result.value = await s.call("import_transactions", { rows, dry_run: false, account_id: file.accountId, file_name: file.name });
+        const name = source.value === "photo" ? `Bildschirmfotos (${photo.shots.length})` : file.name;
+        result.value = await s.call("import_transactions", { rows, dry_run: false, account_id: file.accountId, file_name: name });
+        summary.value = lines.value.map((l, i) => ({ ...l, result: result.value.rows[i]?.result || (l.status === "duplicate" ? "duplicate" : "") }));
         step.value = "done";
         await s.reload();
       } catch (err) {
@@ -164,9 +266,10 @@ export const ImportView = {
     };
 
     return {
-      s, step, file, parsed, range, pick, check, lines, shown, filter, counts, busy, result, run, onChoice,
+      s, step, file, parsed, range, pick, check, lines, shown, filter, counts, busy, result, run, onChoice, onRemember,
       itemsByCat, incomeItems, displayName, needsChoice, bulkCat, applyBulk, adoptPlan, label, itemName, STATUS,
-      COLUMN_LABELS, euro, dateLabel, emit,
+      COLUMN_LABELS, euro, dateLabel, emit, source, photo, pickPhotos, removeLine, clearPhotos, photoOk, bookings,
+      transferItems, transferLabel, summary, summaryShown, summaryFilter, assignment, parseEuro,
     };
   },
   template: `
@@ -178,10 +281,20 @@ export const ImportView = {
       </header>
 
       <template v-if="step === 'file'">
-        <p class="muted small">CSV-Export der Umsätze aus dem Online-Banking. Jede Buchung wird gegen alles Erfasste geprüft;
+        <div class="seg imp-source">
+          <button :class="{ on: source === 'csv' }" @click="source = 'csv'"><ha-icon icon="mdi:file-delimited-outline"></ha-icon>CSV-Datei</button>
+          <button :class="{ on: source === 'photo' }" @click="source = 'photo'"><ha-icon icon="mdi:cellphone-screenshot"></ha-icon>Bildschirmfotos</button>
+        </div>
+        <p v-if="source === 'csv'" class="muted small">CSV-Export der Umsätze aus dem Online-Banking. Jede Buchung wird gegen alles Erfasste geprüft;
           nichts wird übernommen, bevor du die Zuordnung freigibst.</p>
+        <p v-else class="muted small">Bildschirmfotos der Umsatzliste aus der Banking-App, gern mehrere, auch überlappend. Der Text wird
+          auf diesem Gerät gelesen, die Bilder verlassen es nicht. Prüfe die gelesenen Zeilen, bevor du weitergehst.</p>
         <div class="haf-form">
-          <label class="wide">Datei<input type="file" accept=".csv,.txt,text/csv" @change="pick" /></label>
+          <label v-if="source === 'csv'" class="wide">Datei<input type="file" accept=".csv,.txt,text/csv" @change="pick" /></label>
+          <label v-else class="wide">Bilder
+            <span class="btn file imp-pick" :class="{ disabled: photo.busy }"><ha-icon icon="mdi:image-plus-outline"></ha-icon>{{ photo.lines.length ? 'Weitere Bilder wählen' : 'Bilder wählen' }}
+              <input type="file" accept="image/*" multiple @change="pickPhotos" :disabled="photo.busy" hidden /></span>
+          </label>
           <label>Konto
             <select v-model="file.accountId">
               <option :value="null">– wählen –</option>
@@ -189,8 +302,30 @@ export const ImportView = {
             </select>
           </label>
         </div>
-        <div v-if="file.error" class="error">{{ file.error }}</div>
-        <template v-if="file.det">
+        <template v-if="source === 'photo'">
+          <div v-if="photo.busy" class="imp-progress"><span class="muted small">{{ photo.status }}</span>
+            <span class="bar"><span :style="{ width: Math.round(photo.part * 100) + '%' }"></span></span></div>
+          <div v-if="photo.error" class="error">{{ photo.error }}</div>
+          <template v-if="photo.lines.length">
+            <p><b>{{ bookings.length }}</b> Umsätze aus {{ photo.shots.length }} {{ photo.shots.length === 1 ? 'Bild' : 'Bildern' }}
+              <span v-if="photo.lines.length > bookings.length" class="warn"> · {{ photo.lines.length - bookings.length }} ohne Datum oder Betrag</span>
+              <button class="btn text small-btn" @click="clearPhotos">Alle verwerfen</button></p>
+            <div class="imp-ocr">
+              <div v-for="(l, i) in photo.lines" :key="i" class="imp-ocr-row" :class="{ open: !photoOk(l), unsure: !l.sure }">
+                <input type="date" v-model="l.date" aria-label="Datum" />
+                <input class="grow" v-model="l.counterparty" placeholder="Gegenpartei" aria-label="Gegenpartei" />
+                <button class="btn icon sign" :class="{ income: l.type === 'income' }" @click="l.type = l.type === 'income' ? 'expense' : 'income'"
+                  :aria-label="l.type === 'income' ? 'Eingang' : 'Ausgang'" :title="l.type === 'income' ? 'Eingang (antippen: Ausgang)' : 'Ausgang (antippen: Eingang)'">{{ l.type === 'income' ? '+' : '−' }}</button>
+                <input class="amount" v-model="l.amountText" inputmode="decimal" aria-label="Betrag" />
+                <button class="btn icon" @click="removeLine(i)" aria-label="Zeile entfernen"><ha-icon icon="mdi:close"></ha-icon></button>
+                <span v-if="l.note || l.pending" class="imp-ocr-note muted small">{{ l.note }}<template v-if="l.pending"> · vorgemerkt</template></span>
+              </div>
+            </div>
+            <p class="muted small">Gelb: bitte prüfen (Datum, Vorzeichen oder Name unsicher). Vorgemerkte Umsätze besser erst nach der Buchung importieren.</p>
+          </template>
+        </template>
+        <div v-if="source === 'csv' && file.error" class="error">{{ file.error }}</div>
+        <template v-if="source === 'csv' && file.det">
           <p><b>{{ parsed.bookings.length }}</b> Buchungen · {{ range }}<span v-if="parsed.dropped" class="muted"> · {{ parsed.dropped }} Zeilen ohne Datum/Betrag übersprungen</span></p>
           <details class="cols">
             <summary class="muted small">Erkannte Spalten prüfen</summary>
@@ -212,7 +347,7 @@ export const ImportView = {
         </template>
         <div class="row">
           <span class="spacer"></span>
-          <button class="btn primary" :disabled="!file.det || !file.accountId || !parsed.bookings.length || busy" @click="check">Prüfen</button>
+          <button class="btn primary" :disabled="!file.accountId || !bookings.length || busy || photo.busy || (source === 'csv' && !file.det)" @click="check">Prüfen</button>
         </div>
       </template>
 
@@ -220,7 +355,8 @@ export const ImportView = {
         <div class="imp-sum">
           <span><b>{{ counts.import }}</b> übernehmen</span>
           <span :class="{ warn: counts.open }"><b>{{ counts.open }}</b> ohne Zuordnung</span>
-          <span><b>{{ counts.skip }}</b> überspringen<template v-if="counts.transfer"> (davon {{ counts.transfer }} Umbuchungen)</template></span>
+          <span><b>{{ counts.skip }}</b> überspringen</span>
+          <span v-if="counts.booked"><b>{{ counts.booked }}</b> als Umbuchung</span>
           <span class="muted">{{ counts.duplicate }} schon importiert</span>
         </div>
         <div class="row wrap imp-tools">
@@ -247,7 +383,7 @@ export const ImportView = {
               <span class="num strong" :class="{ income: l.type === 'income' }">{{ l.type === 'income' ? '+' : '−' }}{{ euro(l.amount) }}</span>
             </div>
             <div v-if="l.status === 'duplicate'" class="imp-note muted small">
-              schon vorhanden<template v-if="l.existing && l.existing.id"> ({{ dateLabel(l.existing.date) }}<template v-if="l.existing.item_name">, {{ l.existing.item_name }}</template><template v-if="l.existing.item_archived">, Posten archiviert</template>)</template><template v-else-if="l.existing && l.existing.state === 'deleted'"> (früher importiert und gelöscht)</template><template v-else-if="l.existing && l.existing.state === 'skipped'"> (früher übersprungen)</template>
+              schon vorhanden<template v-if="l.existing && l.existing.id"> ({{ dateLabel(l.existing.date) }}<template v-if="l.existing.item_name">, {{ l.existing.item_name }}</template><template v-if="l.existing.item_archived">, Posten archiviert</template>)</template><template v-else-if="l.existing && l.existing.state === 'deleted'"> (früher importiert und gelöscht)</template><template v-else-if="l.existing && l.existing.state === 'skipped'"> (früher übersprungen)</template><template v-else-if="l.existing && l.existing.state === 'transfer'"> (als Umbuchung)</template>
             </div>
             <div v-else class="imp-choice">
               <select v-model="l.choice" @change="onChoice(l)" :aria-label="'Zuordnung ' + label(l)">
@@ -257,6 +393,9 @@ export const ImportView = {
                 <option v-if="l.type === 'expense'" value="">{{ l.status === 'similar' ? '– oder als neue Buchung zuordnen –' : '– zuordnen –' }}</option>
                 <option v-else value="">Einnahme ohne Posten</option>
                 <option value="skip">überspringen</option>
+                <optgroup v-if="transferItems.length" label="Umbuchung zwischen euren Konten (Ist-Wert im Monat)">
+                  <option v-for="it in transferItems" :key="'t' + it.id" :value="'t:' + it.id">{{ transferLabel(it) }}</option>
+                </optgroup>
                 <template v-if="l.type === 'expense'">
                   <optgroup v-for="g in itemsByCat" :key="'g' + g.id" :label="g.name">
                     <option v-for="it in g.items" :key="it.id" :value="'i:' + it.id">{{ displayName(it.name) }}{{ it.person_id != null ? ' · ' + s.personName(it.person_id) : '' }}</option>
@@ -275,9 +414,10 @@ export const ImportView = {
                 </template>
               </select>
               <label class="check small" title="steuerlich relevant"><input type="checkbox" :checked="l.tax === 1" @change="l.tax = $event.target.checked ? 1 : null" />Steuer</label>
-              <label v-if="l.counterparty && l.choice && l.choice !== 'link' && l.choice !== 'new'" class="check small" title="Künftig automatisch so zuordnen"><input type="checkbox" v-model="l.remember" />Regel</label>
+              <label v-if="l.counterparty && l.choice && l.choice !== 'link' && l.choice !== 'new'" class="check small" title="Künftig automatisch so zuordnen"><input type="checkbox" v-model="l.remember" @change="onRemember(l)" />Regel</label>
             </div>
-            <div v-if="l.suggestion.reason && l.status !== 'duplicate'" class="imp-note muted small">Vorschlag: {{ l.suggestion.reason }}</div>
+            <div v-if="l.ruleFrom && l.status !== 'duplicate'" class="imp-note muted small">wie „{{ l.ruleFrom }}“ (neue Regel)</div>
+            <div v-else-if="l.suggestion.reason && l.status !== 'duplicate'" class="imp-note muted small">Vorschlag: {{ l.suggestion.reason }}</div>
             <div v-if="l.suggestion.plan_amount && l.choice === 'i:' + l.suggestion.item_id" class="imp-note small warn">
               Plan {{ euro(l.suggestion.plan_amount) }}, gebucht {{ euro(l.amount) }}
               <button class="btn text small-btn" @click="adoptPlan(l)">Betrag ab {{ dateLabel(l.date).slice(3) }} übernehmen</button>
@@ -296,8 +436,23 @@ export const ImportView = {
 
       <template v-else>
         <p><ha-icon icon="mdi:check-circle-outline" class="ok"></ha-icon>
-          {{ result.counts.imported }} übernommen<template v-if="result.counts.linked">, {{ result.counts.linked }} mit vorhandenen verknüpft</template><template v-if="result.counts.skipped">, {{ result.counts.skipped }} übersprungen</template><template v-if="result.counts.duplicate">, {{ result.counts.duplicate }} waren schon da</template>.</p>
-        <div class="row"><span class="spacer"></span><button class="btn" @click="step = 'file'; file.det = null">Weitere Datei</button><button class="btn primary" @click="emit('close')">Fertig</button></div>
+          {{ result.counts.imported }} übernommen<template v-if="result.counts.transfers">, {{ result.counts.transfers }} als Umbuchung</template><template v-if="result.counts.linked">, {{ result.counts.linked }} mit vorhandenen verknüpft</template><template v-if="result.counts.skipped">, {{ result.counts.skipped }} übersprungen</template><template v-if="result.counts.duplicate">, {{ result.counts.duplicate }} waren schon da</template>.</p>
+        <div class="seg small imp-tools">
+          <button :class="{ on: summaryFilter === 'all' }" @click="summaryFilter = 'all'">Alle</button>
+          <button :class="{ on: summaryFilter === 'new' }" @click="summaryFilter = 'new'">Übernommen</button>
+          <button :class="{ on: summaryFilter === 'rest' }" @click="summaryFilter = 'rest'">Nicht übernommen</button>
+        </div>
+        <div class="imp-list">
+          <div v-for="(l, i) in summaryShown" :key="i" class="imp-row" :class="{ dup: !['imported', 'transfer'].includes(l.result) }">
+            <div class="imp-head">
+              <span class="tx-main"><span class="tx-title">{{ label(l) }}</span>
+                <span class="tx-sub">{{ dateLabel(l.date) }} · {{ assignment(l) }}<template v-if="l.remember"> · Regel gespeichert</template></span></span>
+              <span class="num strong" :class="{ income: l.type === 'income' }">{{ l.type === 'income' ? '+' : '−' }}{{ euro(l.amount) }}</span>
+            </div>
+          </div>
+        </div>
+        <p class="muted small">Zuordnungen lassen sich später unter Ausgaben ändern (Buchung antippen).</p>
+        <div class="row"><span class="spacer"></span><button class="btn" @click="step = 'file'; file.det = null; clearPhotos()">Weiterer Import</button><button class="btn primary" @click="emit('close')">Fertig</button></div>
       </template>
     </div>
   </div>`,

@@ -301,7 +301,7 @@ export const TransactionList = {
           <button class="btn icon" @click="shift(1)" aria-label="Folgemonat"><ha-icon icon="mdi:chevron-right"></ha-icon></button>
         </div>
         <span class="muted">{{ shown.length }} {{ found ? 'Treffer' : 'Einträge' }} · {{ euro(sum) }}</span>
-        <button v-if="!s.kiosk" class="btn" @click="s.importOpen = true"><ha-icon icon="mdi:bank-transfer-in"></ha-icon>Kontoauszug importieren</button>
+        <button class="btn" @click="s.importOpen = true"><ha-icon icon="mdi:bank-transfer-in"></ha-icon>Kontoauszug importieren</button>
       </header>
       <input class="tx-search" type="search" v-model="query" placeholder="Alle Monate durchsuchen: Gegenpartei, Notiz oder Betrag" />
       <p v-if="imports" class="muted small tx-imports"><ha-icon icon="mdi:bank-transfer-in"></ha-icon>Zuletzt importiert: {{ imports }}</p>
@@ -313,10 +313,10 @@ export const TransactionList = {
           <span class="tx-main"><span class="tx-title">{{ r.title }}</span><span v-if="r.sub" class="tx-sub">{{ r.sub }}</span></span>
           <ha-icon v-if="r.taxed" class="tx-tax" icon="mdi:file-document-check-outline" title="steuerlich relevant"></ha-icon>
           <span class="num strong" :class="{ income: r.type === 'income' }">{{ r.type === 'income' ? '+' : '' }}{{ euro(r.amount) }}</span>
-          <ha-icon v-if="!s.kiosk" class="row-edit" icon="mdi:pencil-outline" title="Zuordnung ändern"></ha-icon>
+          <ha-icon class="row-edit" icon="mdi:pencil-outline" title="Zuordnung ändern"></ha-icon>
         </button>
         <div v-if="openId === r.id" class="tx-inline">
-          <TxAssign v-if="!s.kiosk" :store="s" :tx="shown.find((x) => x.id === r.id)" @done="openId = null" />
+          <TxAssign :store="s" :tx="shown.find((x) => x.id === r.id)" @done="openId = null" />
           <span v-if="r.note && r.note !== r.title" class="muted small tx-note">{{ r.note }}</span>
           <button class="btn text" @click="edit(r)">Alle Details …</button>
         </div>
