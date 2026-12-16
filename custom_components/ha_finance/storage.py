@@ -998,7 +998,7 @@ class Storage:
                     action = row.get("action") or "import"
                     if row.get("remember") and row.get("counterparty"):
                         self.save_rule({
-                            "pattern": row["counterparty"], "item_id": row.get("item_id"),
+                            "pattern": row.get("rule_pattern") or row["counterparty"], "item_id": row.get("item_id"),
                             "category_id": row.get("category_id"), "person_id": row.get("person_id"),
                             "tax": row.get("tax"), "action": "skip" if action == "skip" else "assign",
                         })

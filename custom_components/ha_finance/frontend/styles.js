@@ -548,6 +548,11 @@ button.tx-row.open { background: var(--haf-hover); }
 .imp-row { padding: 8px 4px; border-bottom: 1px solid var(--haf-divider); }
 .imp-row.open { background: color-mix(in srgb, var(--haf-warn) 8%, transparent); }
 .imp-row.dup { opacity: .6; }
+.imp-row.unsure { box-shadow: inset 3px 0 0 color-mix(in srgb, var(--haf-warn) 70%, transparent); }
+.imp-conf { display: inline-block; padding: 0 7px; margin-right: 4px; border-radius: 999px; font-size: .78rem; line-height: 1.5;
+  border: 1px solid var(--haf-divider); }
+.imp-conf.sicher { color: var(--haf-good, #2e7d32); border-color: color-mix(in srgb, var(--haf-good, #2e7d32) 45%, transparent); }
+.imp-conf.unsicher { color: var(--haf-warn); border-color: color-mix(in srgb, var(--haf-warn) 50%, transparent); }
 .imp-head { display: flex; gap: 12px; align-items: center; }
 .imp-head .tx-main { flex: 1; min-width: 0; }
 .imp-choice { display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: center; margin-top: 6px; }

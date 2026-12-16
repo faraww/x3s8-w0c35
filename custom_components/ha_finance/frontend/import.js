@@ -170,7 +170,7 @@ export const ImportView = {
           });
         });
         const fresh = lines.value.filter((l) => l.status !== "duplicate");
-        filter.value = fresh.some((l) => needsChoice(l) || l.status === "similar") ? "open" : fresh.length ? "all" : "duplicate";
+        filter.value = fresh.some((l) => needsChoice(l) || l.status === "similar" || unsure(l)) ? "open" : fresh.length ? "all" : "duplicate";
         step.value = "review";
       } catch (err) {
         s.notify(err.message || "Prüfung fehlgeschlagen");
@@ -180,6 +180,9 @@ export const ImportView = {
     };
 
     const needsChoice = (l) => l.status !== "duplicate" && l.type === "expense" && !l.choice;
+    // Vorschlag mit geringer Sicherheit, noch nicht bestätigt: unter „Zu prüfen“ zeigen (hält den Import nicht auf)
+    const unsure = (l) => l.status !== "duplicate" && !!l.choice && l.choice === l.initial && !l.ruleFrom
+      && l.suggestion.source && l.suggestion.source !== "transfer" && (l.suggestion.confidence ?? 1) < 0.6;
     const counts = computed(() => {
       const c = { total: lines.value.length, open: 0, duplicate: 0, similar: 0, skip: 0, import: 0, transfer: 0, booked: 0 };
       for (const l of lines.value) {
@@ -196,7 +199,7 @@ export const ImportView = {
       return c;
     });
     const shown = computed(() => {
-      if (filter.value === "open") return lines.value.filter((l) => needsChoice(l) || l.status === "similar");
+      if (filter.value === "open") return lines.value.filter((l) => needsChoice(l) || l.status === "similar" || unsure(l));
       if (filter.value === "duplicate") return lines.value.filter((l) => l.status === "duplicate");
       return lines.value.filter((l) => l.status !== "duplicate");
     });
@@ -206,8 +209,9 @@ export const ImportView = {
       .replace(/\b(gmbh|ag|kg|se|ug|ohg|e\.?\s?v|s\.?\s?a\.?\s?r\.?\s?l|ltd|inc|co)\b\.?/g, " ")
       .replace(/[^a-zäöüß]+/g, " ").trim();
     const sameParty = (a, b) => {
-      const x = partyKey(a);
-      const y = partyKey(b);
+      // Händler statt Gegenpartei (PayPal, Kartenart und Filialnummer abgezogen)
+      const x = partyKey(a.suggestion?.merchant || a.counterparty);
+      const y = partyKey(b.suggestion?.merchant || b.counterparty);
       return x.length >= 3 && y.length >= 3 && (x === y || x.startsWith(y + " ") || y.startsWith(x + " "));
     };
     const onChoice = (l) => {
@@ -224,7 +228,7 @@ export const ImportView = {
       for (const o of lines.value) {
         if (o === l || o.status === "duplicate" || o.status === "similar" || o.type !== l.type) continue;
         if (o.choice !== o.initial && o.choice !== "") continue; // von Hand gewählt: bleibt
-        if (!sameParty(o.counterparty, l.counterparty)) continue;
+        if (!sameParty(o, l)) continue;
         o.choice = l.choice;
         o.person_id = l.person_id;
         o.ruleFrom = label(l);
@@ -251,6 +255,11 @@ export const ImportView = {
       ).then(() => (l.suggestion.plan_amount = null));
 
     const label = (l) => l.counterparty || l.note || "–";
+    // erkannter Händler, wenn er sich von der Gegenpartei unterscheidet (z. B. „Spotify“ statt „PAYPAL *SPOTIFY“)
+    const merchantOf = (l) => {
+      const m = l.suggestion?.merchant;
+      return m && partyKey(m) !== partyKey(l.counterparty) ? m : "";
+    };
     const itemName = (id) => displayName(s.data?.items.find((i) => i.id === id)?.name || "");
 
     const run = async () => {
@@ -260,6 +269,7 @@ export const ImportView = {
           date: l.date, amount: l.amount, type: l.type, account_id: l.account_id, counterparty: l.counterparty,
           counterparty_iban: l.counterparty_iban, note: l.note, tax: l.tax, person_id: l.person_id,
           ...(l.origin ? { origin: l.origin } : {}),
+          ...(l.remember && l.suggestion.rule_pattern ? { rule_pattern: l.suggestion.rule_pattern } : {}),
         };
         if (l.choice === "skip") return { ...base, action: "skip", remember: l.remember };
         if (l.choice === "link") return { ...base, action: "link", link_id: l.existing?.id };
@@ -285,7 +295,7 @@ export const ImportView = {
 
     return {
       s, step, file, parsed, range, pick, check, lines, shown, filter, counts, busy, result, run, onChoice, onRemember,
-      itemsByCat, incomeItems, displayName, needsChoice, bulkCat, applyBulk, adoptPlan, label, itemName, STATUS,
+      itemsByCat, incomeItems, displayName, needsChoice, unsure, merchantOf, bulkCat, applyBulk, adoptPlan, label, itemName, STATUS,
       COLUMN_LABELS, euro, dateLabel, emit, source, photo, pickPhotos, removeLine, clearPhotos, photoOk, bookings, shotWord,
       transferItems, transferLabel, summary, summaryShown, summaryFilter, assignment, parseEuro,
     };
@@ -401,10 +411,10 @@ export const ImportView = {
         </div>
 
         <div class="imp-list">
-          <div v-for="(l, i) in shown" :key="i" class="imp-row" :class="{ open: needsChoice(l), dup: l.status === 'duplicate' }">
+          <div v-for="(l, i) in shown" :key="i" class="imp-row" :class="{ open: needsChoice(l), dup: l.status === 'duplicate', unsure: unsure(l) }">
             <div class="imp-head">
-              <span class="tx-main"><span class="tx-title">{{ label(l) }}</span>
-                <span class="tx-sub">{{ dateLabel(l.date) }}<template v-if="l.counterparty && l.note"> · {{ l.note }}</template></span></span>
+              <span class="tx-main"><span class="tx-title">{{ merchantOf(l) || label(l) }}</span>
+                <span class="tx-sub">{{ dateLabel(l.date) }}<template v-if="merchantOf(l)"> · {{ l.suggestion.via ? 'über ' + l.suggestion.via : l.counterparty }}</template><template v-if="l.counterparty && l.note"> · {{ l.note }}</template></span></span>
               <span class="num strong" :class="{ income: l.type === 'income' }">{{ l.type === 'income' ? '+' : '−' }}{{ euro(l.amount) }}</span>
             </div>
             <div v-if="l.status === 'duplicate'" class="imp-note muted small">
@@ -442,7 +452,10 @@ export const ImportView = {
               <label v-if="l.counterparty && l.choice && l.choice !== 'link' && l.choice !== 'new'" class="check small" title="Künftig automatisch so zuordnen"><input type="checkbox" v-model="l.remember" @change="onRemember(l)" />Regel</label>
             </div>
             <div v-if="l.ruleFrom && l.status !== 'duplicate'" class="imp-note muted small">wie „{{ l.ruleFrom }}“ (neue Regel)</div>
-            <div v-else-if="l.suggestion.reason && l.status !== 'duplicate'" class="imp-note muted small">Vorschlag: {{ l.suggestion.reason }}</div>
+            <div v-else-if="l.suggestion.reason && l.status !== 'duplicate'" class="imp-note muted small">
+              <span v-if="l.suggestion.confidence_label && l.choice === l.initial" class="imp-conf" :class="l.suggestion.confidence_label"
+                :title="'Sicherheit des Vorschlags: ' + Math.round((l.suggestion.confidence || 0) * 100) + ' %'">{{ l.suggestion.confidence_label }}</span>
+              Vorschlag: {{ l.suggestion.reason }}</div>
             <div v-if="l.suggestion.plan_amount && l.choice === 'i:' + l.suggestion.item_id" class="imp-note small warn">
               Plan {{ euro(l.suggestion.plan_amount) }}, gebucht {{ euro(l.amount) }}
               <button class="btn text small-btn" @click="adoptPlan(l)">Betrag ab {{ dateLabel(l.date).slice(3) }} übernehmen</button>
