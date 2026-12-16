@@ -291,7 +291,8 @@ export const FlowCard = {
       }
     };
     const toggleTx = () => { txOpen.value = !txOpen.value; if (txOpen.value) loadTx(); };
-    watch(sel, (v) => { if (v && txOpen.value) loadTx(); });
+    // Antippen eines Stroms oder Elements zeigt die Buchungen darunter gleich mit (zuklappbar)
+    watch(sel, (v) => { if (v) { txOpen.value = true; loadTx(); } });
 
     const target = computed(() => {
       const lay = layout.value;
@@ -441,6 +442,6 @@ export const FlowCard = {
         </template>
       </div>
     </div>
-    <p class="muted small flow-hint">Breite = Betrag. Antippen eines Stroms oder Elements verfolgt das Geld bis zum Ende.<template v-if="model.sinks.some((x) => x.id.startsWith('s-acc'))"> „Bleibt auf …“: Geld, das auf dem Konto ankommt (Einnahmen, Umbuchungen), aber dort nicht als Ausgabe erfasst ist, z. B. weil Ausgaben vom Privatkonto fehlen.</template><template v-if="!m && a.elapsed_months < 12 && a.basis !== 'actual'"> Restliche Monate erwartet.</template></p>
+    <p class="muted small flow-hint">Breite = Betrag. Antippen eines Stroms oder Elements verfolgt das Geld bis zum Ende.<template v-if="model.sinks.some((x) => x.id.startsWith('s-acc'))"> „Bleibt auf …“: Geld, das auf dem Konto ankommt (Einnahmen, Umbuchungen), aber dort nicht als Ausgabe erfasst ist, z. B. weil Ausgaben vom Privatkonto fehlen. Ob das stimmt, zeigt „Kontostand abgleichen“ darunter.</template><template v-if="!m && a.elapsed_months < 12 && a.basis !== 'actual'"> Restliche Monate erwartet.</template></p>
   </section>`,
 };

@@ -7,13 +7,14 @@ import { YearTable } from "./table.js";
 import { TxAssign } from "./assign.js";
 import { PersonCard } from "./persons.js";
 import { FlowCard } from "./flow.js";
+import { BalanceCard } from "./balance.js";
 import { SavingsCard } from "./savings.js";
 import { PaceChart } from "./pace.js";
 import { UpcomingCard } from "./upcoming.js";
 import { MONTHS, MONTHS_LONG, dateLabel, displayName, euro, euro0, percent, remember } from "./format.js";
 
 export const Overview = {
-  components: { MonthChart, ForecastCard, Donut, YearTable, TxAssign, PersonCard, FlowCard, SavingsCard, PaceChart, UpcomingCard },
+  components: { MonthChart, ForecastCard, Donut, YearTable, TxAssign, PersonCard, FlowCard, BalanceCard, SavingsCard, PaceChart, UpcomingCard },
   props: { store: { type: Object, required: true } },
   setup(props) {
     const s = props.store;
@@ -365,6 +366,7 @@ export const Overview = {
     </section>
 
     <FlowCard :store="s" />
+    <BalanceCard :store="s" />
 
     <SavingsCard :store="s" />
 

@@ -13,7 +13,7 @@ from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta, timezone
 from typing import Any, Callable
 
-from . import amazon, analysis, matching, recurring
+from . import amazon, analysis, balances, matching, recurring
 from .pin import PinGuard, PinLockedError, valid_pin_format
 from .storage import Storage, ValidationError
 
@@ -110,6 +110,10 @@ class FinanceCore:
             "rules": _Command(self._rules),
             "save_rule": _Command(self._save_rule, writes=True),
             "delete_rule": _Command(self._delete_rule, writes=True),
+            "balances": _Command(self._balances),
+            "save_balance": _Command(self._save_balance, writes=True),
+            "delete_balance": _Command(self._delete_balance, writes=True),
+            "balance_moves": _Command(self._balance_moves),
             "recurring": _Command(self._recurring),
             "recurring_adopt": _Command(self._recurring_adopt, writes=True),
             "dismiss": _Command(self._dismiss, writes=True),
@@ -460,6 +464,30 @@ class FinanceCore:
         result = self.storage.import_transactions(rows, dry_run=False, user=caller.name)
         self.storage.log_import(data.get("account_id"), data.get("file_name"), rows, result["counts"], caller.name)
         return {"counts": result["counts"], "rows": len(rows)}
+
+    def _balances(self, data: dict, caller: Caller) -> dict:
+        """Eingetragene Kontostände und Abgleich je Konto (Abweichung zwischen zwei Ständen, errechneter Stand heute)."""
+        stored = self.storage.balances()
+        return {
+            "balances": stored,
+            "accounts": balances.reconcile(self.storage.snapshot(), stored, self.today(), self.storage.import_transfers()),
+        }
+
+    def _save_balance(self, data: dict, caller: Caller) -> dict:
+        return {"id": self.storage.save_balance(data)}
+
+    def _delete_balance(self, data: dict, caller: Caller) -> dict:
+        self.storage.delete_balance(_id(data))
+        return {}
+
+    def _balance_moves(self, data: dict, caller: Caller) -> list[dict]:
+        """Bewegungen eines Kontos im Zeitraum (start ausgeschlossen, end eingeschlossen), zum Nachsehen."""
+        start = str(data.get("start") or "")
+        end = str(data.get("end") or "")
+        if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", start) or not re.fullmatch(r"\d{4}-\d{2}-\d{2}", end):
+            raise ValidationError("start und end: Datum JJJJ-MM-TT")
+        return balances.movements(self.storage.snapshot(), _id(data, "account_id"), start, end, self.today(),
+                                  self.storage.import_transfers())
 
     def _recurring(self, data: dict, caller: Caller) -> dict:
         """Wiederkehrende Zahlungen ohne festen Posten (Abos, Verträge) als Vorschläge."""

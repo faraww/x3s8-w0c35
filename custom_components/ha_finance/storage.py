@@ -17,7 +17,7 @@ from typing import Any
 
 from .analysis import KIND_CASH, KIND_FIXED, KIND_VARIABLE, TYPE_EXPENSE, TYPE_INCOME, TYPE_TRANSFER
 
-SCHEMA_VERSION = 8
+SCHEMA_VERSION = 9
 EXPORT_FORMAT = "ha_finance"
 EXPORT_VERSION = 1
 TRANSFER_NOTE = "aus Kontoimport"
@@ -344,6 +344,15 @@ class Storage:
                 "tx_id INTEGER REFERENCES transactions(id) ON DELETE CASCADE, created_at TEXT NOT NULL)"
             )
             conn.execute("PRAGMA user_version = 8")
+        if version < 9:
+            # Kontostand zum Stichtag (Abgleich der erfassten Bewegungen)
+            conn.execute(
+                "CREATE TABLE IF NOT EXISTS account_balances ("
+                "id INTEGER PRIMARY KEY, account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE, "
+                "date TEXT NOT NULL, amount INTEGER NOT NULL, note TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL, "
+                "UNIQUE(account_id, date))"
+            )
+            conn.execute("PRAGMA user_version = 9")
         conn.commit()
 
     @property
@@ -1127,6 +1136,36 @@ class Storage:
             return [dict(r) for r in self._c.execute("SELECT * FROM import_transfers ORDER BY date, key")]
 
     # ---------------------------------------------------------- import/export
+    # ------------------------------------------------- Kontostand zum Stichtag
+    def balances(self) -> list[dict]:
+        with self._lock:
+            return [dict(r) for r in self._c.execute("SELECT * FROM account_balances ORDER BY account_id, date")]
+
+    def save_balance(self, data: dict) -> int:
+        """Kontostand am Ende des Stichtags (Cent, negativ = im Minus). Gleicher Tag und Konto wird ersetzt."""
+        day = _date(data.get("date"), "Stichtag")
+        raw = data.get("amount")
+        if isinstance(raw, bool) or not isinstance(raw, int):
+            raise ValidationError("Kontostand: Betrag in Cent erwartet")
+        note = _str(data.get("note"), "Notiz", required=False, max_len=200)
+        with self._lock:
+            account_id = self._ref("accounts", data.get("account_id"), "Konto")
+            if account_id is None:
+                raise ValidationError("Kontostand: Konto wählen")
+            self._c.execute(
+                "INSERT INTO account_balances(account_id, date, amount, note, created_at) VALUES (?, ?, ?, ?, ?) "
+                "ON CONFLICT(account_id, date) DO UPDATE SET amount=excluded.amount, note=excluded.note",
+                (account_id, day, raw, note, _now()),
+            )
+            bid = self._c.execute("SELECT id FROM account_balances WHERE account_id=? AND date=?", (account_id, day)).fetchone()[0]
+            self._commit()
+            return int(bid)
+
+    def delete_balance(self, balance_id: int) -> None:
+        with self._lock:
+            self._c.execute("DELETE FROM account_balances WHERE id=?", (balance_id,))
+            self._commit()
+
     # ------------------------------------------------- Vorschläge ausblenden
     def dismissed(self, kind: str | None = None) -> list[dict]:
         with self._lock:
@@ -1225,6 +1264,7 @@ class Storage:
             "import_transfers": self.import_transfers(),
             "dismissed": self.dismissed(),
             "amazon_links": self.amazon_links(),
+            "account_balances": self.balances(),
         }
 
     def _import_keys(self) -> list[dict]:
@@ -1243,7 +1283,7 @@ class Storage:
             self._batch = True
             try:
                 for table in (
-                    "amazon_links", "dismissed", "import_transfers", "import_rules", "import_keys", "transactions", "item_overrides", "item_amounts", "items",
+                    "account_balances", "amazon_links", "dismissed", "import_transfers", "import_rules", "import_keys", "transactions", "item_overrides", "item_amounts", "items",
                     "accounts", "persons", "categories",
                 ):
                     c.execute(f"DELETE FROM {table}")
@@ -1301,6 +1341,12 @@ class Storage:
                         (str(k["key"]), k.get("first_seen") or _now(), tx_map.get(k.get("tx_id")),
                          k.get("status") or "imported"),
                     )
+                for b in payload.get("account_balances", []):
+                    acc = maps["account"].get(b.get("account_id"))
+                    if acc is not None:
+                        c.execute("INSERT OR IGNORE INTO account_balances(account_id, date, amount, note, created_at) "
+                                  "VALUES (?, ?, ?, ?, ?)", (acc, b["date"], int(b["amount"]), b.get("note") or "",
+                                                             b.get("created_at") or _now()))
                 for d in payload.get("dismissed", []):
                     c.execute("INSERT OR IGNORE INTO dismissed(key, kind, created_at) VALUES (?, ?, ?)",
                               (str(d["key"]), str(d.get("kind") or ""), d.get("created_at") or _now()))
