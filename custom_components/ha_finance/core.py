@@ -14,6 +14,7 @@ from datetime import date, datetime, timedelta, timezone
 from typing import Any, Callable
 
 from . import amazon, analysis, balances, matching, recurring
+from .merchant import merchant
 from .pin import PinGuard, PinLockedError, valid_pin_format
 from .storage import Storage, ValidationError
 
@@ -80,6 +81,7 @@ class FinanceCore:
             "analysis": _Command(self._analysis),
             "forecast": _Command(self._forecast),
             "transactions": _Command(self._transactions),
+            "transaction": _Command(self._transaction),
             "search": _Command(self._search),
             "item_transactions": _Command(self._item_transactions),
             "save_category": _Command(self._save_category, writes=True),
@@ -268,7 +270,7 @@ class FinanceCore:
             raise ValidationError("Modus: due oder spread")
         months = int(data.get("months") or 3)
         return analysis.forecast(
-            _hide(self.storage.snapshot(), data), self.today(), months=max(1, min(months, 12)), mode=mode,
+            _hide(self._parts_snapshot(), data), self.today(), months=max(1, min(months, 12)), mode=mode,
             person=data.get("person"), account=data.get("account"),
         )
 
@@ -283,7 +285,7 @@ class FinanceCore:
         basis = data.get("basis") or analysis.BASIS_PLAN
         if basis not in (analysis.BASIS_PLAN, analysis.BASIS_ACTUAL):
             raise ValidationError("Basis: plan oder actual")
-        snap = _hide(self.storage.snapshot(), data)
+        snap = _hide(self._parts_snapshot(), data)
         return analysis.analyse(snap, year, mode, today, person=person, account=account, basis=basis)
 
     def _search(self, data: dict, caller: Caller) -> list[dict]:
@@ -295,7 +297,26 @@ class FinanceCore:
     def _transactions(self, data: dict, caller: Caller) -> list[dict]:
         year = int(data.get("year") or self.today().year)
         month = data.get("month")
-        return self.storage.transactions(year, int(month) if month else None)
+        rows = self.storage.transactions(year, int(month) if month else None)
+        if data.get("parts"):
+            # für Aufschlüsselungen: aufgeteilte Buchungen als einzelne Teile, dazu der erkannte Händler
+            rows = [
+                {**t, "merchant": merchant(t.get("counterparty"), t.get("note"))["name"]}
+                for t in rows
+            ]
+            rows = analysis.expand_splits(rows)
+        return rows
+
+    def _transaction(self, data: dict, caller: Caller) -> dict:
+        tx = self.storage.transaction(_id(data))
+        if tx is None:
+            raise ValidationError("Buchung nicht gefunden")
+        return tx
+
+    def _parts_snapshot(self) -> dict:
+        """Datenstand für Auswertungen: aufgeteilte Buchungen zählen mit ihren Teilen."""
+        snap = self.storage.snapshot()
+        return {**snap, "transactions": analysis.expand_splits(snap["transactions"])}
 
     # ---------------------------------------------------------- writing
     def _save_category(self, data: dict, caller: Caller) -> dict:
@@ -363,11 +384,11 @@ class FinanceCore:
 
     def _tax_review(self, data: dict, caller: Caller) -> dict:
         year = int(data.get("year") or self.today().year)
-        return analysis.tax_review(self.storage.snapshot(), year, self.today())
+        return analysis.tax_review(self._parts_snapshot(), year, self.today())
 
     def _tax_export(self, data: dict, caller: Caller) -> dict:
         year = int(data.get("year") or self.today().year)
-        return analysis.tax_export(self.storage.snapshot(), year, self.today())
+        return analysis.tax_export(self._parts_snapshot(), year, self.today())
 
     def _import_transactions(self, data: dict, caller: Caller) -> dict:
         """Kontobuchungen mit Dubletten-Prüfung; ohne dry_run=false wird nichts geschrieben."""
@@ -610,7 +631,7 @@ class FinanceCore:
         }
 
     def summary(self) -> dict:
-        return analysis.summary(self.storage.snapshot(), self.today())
+        return analysis.summary(self._parts_snapshot(), self.today())
 
 
 # Farben: feste Reihenfolge der kategorialen Palette, ab dem 9. Bereich neutral.

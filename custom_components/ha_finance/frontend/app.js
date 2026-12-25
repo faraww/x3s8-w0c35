@@ -10,6 +10,7 @@ import { ItemEditor } from "./editor.js";
 import { TransactionList } from "./transactions.js";
 import { SettingsView } from "./settings.js";
 import { LockScreen } from "./lock.js";
+import { TxDialog } from "./txdialog.js";
 import { TaxView } from "./tax.js";
 import { QuickEntry } from "./quick.js";
 import { ImportView } from "./import.js";
@@ -22,7 +23,7 @@ const VIEWS = [
 ];
 
 const Root = {
-  components: { Overview, YearTable, ItemList, ItemEditor, TransactionList, SettingsView, LockScreen, TaxView, QuickEntry, ImportView },
+  components: { Overview, YearTable, ItemList, ItemEditor, TransactionList, SettingsView, LockScreen, TaxView, QuickEntry, ImportView, TxDialog },
   props: { store: { type: Object, required: true } },
   setup(props) {
     const s = props.store;
@@ -73,7 +74,10 @@ const Root = {
     });
     watch(unlocked, (v) => {
       if (v) resetIdle();
-      else s.editor = null;
+      else {
+        s.editor = null;
+        s.txOpen = null;
+      }
     });
 
     const seed = () => s.write("seed_defaults", {}, "Standard-Bereiche angelegt");
@@ -137,7 +141,7 @@ const Root = {
           </select>
           <select v-model="s.account" aria-label="Konto">
             <option :value="null">Alle Konten</option>
-            <option v-for="a in s.data?.accounts || []" :key="a.id" :value="a.id">{{ a.name }}</option>
+            <option v-for="a in s.accountTree()" :key="a.id" :value="a.id">{{ a.label }}</option>
           </select>
         </div>
       </div>
@@ -160,9 +164,10 @@ const Root = {
         <div v-else-if="s.loading" class="muted">Lade …</div>
       </main>
       <ItemEditor v-if="s.editor && s.data" :store="s" />
-      <button v-if="s.data && s.view !== 'transactions' && !quickOpen && !s.editor && !s.importOpen" class="haf-fab" @click="quickOpen = true" aria-label="Ausgabe erfassen" title="Ausgabe erfassen">
+      <button v-if="s.data && s.view !== 'transactions' && !quickOpen && !s.editor && s.txOpen == null && !s.importOpen" class="haf-fab" @click="quickOpen = true" aria-label="Ausgabe erfassen" title="Ausgabe erfassen">
         <ha-icon icon="mdi:plus"></ha-icon>
       </button>
+      <TxDialog v-if="s.txOpen != null && s.data" :key="s.txOpen" :store="s" :id="s.txOpen" />
       <ImportView v-if="s.importOpen && s.data" :store="s" @close="s.importOpen = false" />
       <div v-if="quickOpen" class="haf-dialog-bg" @click.self="quickOpen = false">
         <div class="haf-dialog wide" role="dialog" aria-modal="true">

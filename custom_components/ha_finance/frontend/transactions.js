@@ -252,8 +252,8 @@ export const TransactionList = {
       const cat = s.category(r.category_id);
       const name = it ? displayName(it.name) : "";
       const title = r.note || r.counterparty || name || cat?.name || (r.type === "income" ? "Einnahme" : "Ausgabe");
-      const sub = [];
-      if (name && name !== title) sub.push(name);
+      const sub = r.splits ? [`aufgeteilt: ${r.splits.map((p) => displayName(item(p.item_id)?.name || s.category(p.category_id)?.name || "?")).join(", ")}`] : [];
+      if (r.splits) { /* Teile stehen schon da */ } else if (name && name !== title) sub.push(name);
       else if (!name && cat && cat.name !== title) sub.push(cat.name);
       if (r.counterparty && r.counterparty !== title) sub.push(r.counterparty);
       if (r.person_id != null) sub.push(s.personName(r.person_id));
@@ -316,8 +316,9 @@ export const TransactionList = {
           <ha-icon class="row-edit" icon="mdi:pencil-outline" title="Zuordnung ändern"></ha-icon>
         </button>
         <div v-if="openId === r.id" class="tx-inline">
-          <TxAssign :store="s" :tx="shown.find((x) => x.id === r.id)" @done="openId = null" />
+          <TxAssign v-if="!r.splits" :store="s" :tx="shown.find((x) => x.id === r.id)" @done="openId = null" />
           <span v-if="r.note && r.note !== r.title" class="muted small tx-note">{{ r.note }}</span>
+          <button class="btn" @click="s.openTx(r.id)">{{ r.splits ? 'Aufteilung ändern' : 'Aufteilen' }}</button>
           <button class="btn text" @click="edit(r)">Alle Details …</button>
         </div>
         </template>

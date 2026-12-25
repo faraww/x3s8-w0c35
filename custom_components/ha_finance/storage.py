@@ -13,11 +13,13 @@ import sqlite3
 import threading
 from datetime import date as _date_cls, datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterable
 
-from .analysis import KIND_CASH, KIND_FIXED, KIND_VARIABLE, TYPE_EXPENSE, TYPE_INCOME, TYPE_TRANSFER
+from .analysis import (
+    KIND_CASH, KIND_FIXED, KIND_VARIABLE, TYPE_EXPENSE, TYPE_INCOME, TYPE_TRANSFER, expand_splits,
+)
 
-SCHEMA_VERSION = 9
+SCHEMA_VERSION = 10
 EXPORT_FORMAT = "ha_finance"
 EXPORT_VERSION = 1
 TRANSFER_NOTE = "aus Kontoimport"
@@ -113,7 +115,12 @@ def _excluded(value: Any) -> int:
     return int(bool(value)) if not isinstance(value, str) else int(value not in ("", "0", "false"))
 ITEM_KINDS = {KIND_FIXED, KIND_VARIABLE, KIND_CASH}
 INTERVALS = {0, 1, 2, 3, 6, 12}
-ACCOUNT_KINDS = {"shared", "private", "cash"}
+ACCOUNT_KINDS = {"shared", "private", "cash", "credit"}
+MAX_SPLITS = 30
+_CARD_NAME = re.compile(
+    r"kredit|\bvisa\b|master\s*card|\bamex\b|american express|norwegian|barclay|hanseatic|advanzia|\bkarte\b", re.IGNORECASE
+)
+_SAVINGS_NAME = re.compile(r"spar|tagesgeld|festgeld|depot", re.IGNORECASE)
 
 
 class ValidationError(ValueError):
@@ -353,7 +360,50 @@ class Storage:
                 "UNIQUE(account_id, date))"
             )
             conn.execute("PRAGMA user_version = 9")
+        if version < 10:
+            # Buchung auf mehrere Bereiche/Posten aufgeteilt (die Buchung selbst bleibt unverändert)
+            conn.execute(
+                "CREATE TABLE IF NOT EXISTS transaction_splits ("
+                "id INTEGER PRIMARY KEY, tx_id INTEGER NOT NULL REFERENCES transactions(id) ON DELETE CASCADE, "
+                "pos INTEGER NOT NULL, amount INTEGER NOT NULL, "
+                "category_id INTEGER REFERENCES categories(id) ON DELETE SET NULL, "
+                "item_id INTEGER REFERENCES items(id) ON DELETE SET NULL, "
+                "person_id INTEGER REFERENCES persons(id) ON DELETE SET NULL, note TEXT NOT NULL DEFAULT '')"
+            )
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_splits_tx ON transaction_splits(tx_id)")
+            # Kreditkarten gehören zu dem Konto, von dem sie abgebucht werden
+            conn.execute("ALTER TABLE accounts ADD COLUMN parent_id INTEGER REFERENCES accounts(id) ON DELETE SET NULL")
+            self._guess_cards()
+            conn.execute("PRAGMA user_version = 10")
         conn.commit()
+
+    def _guess_cards(self) -> None:
+        """Vorhandene Konten, die dem Namen nach Kreditkarten sind, dem Girokonto des Inhabers unterordnen.
+
+        Nur bei eindeutigem Inhaber (eingetragen oder im Namen); sonst bleibt das Konto, wie es ist.
+        """
+        c = self._c
+        persons = [dict(r) for r in c.execute("SELECT id, name FROM persons")]
+        accounts = [dict(r) for r in c.execute("SELECT * FROM accounts ORDER BY sort, id")]
+
+        def owner(acc: dict) -> int | None:
+            if acc["person_id"] is not None:
+                return acc["person_id"]
+            words = _norm_text(acc["name"]).split()
+            found = [p["id"] for p in persons if _norm_text(p["name"]) in words]
+            return found[0] if len(found) == 1 else None
+
+        cards = [a for a in accounts if a["kind"] != "cash" and _CARD_NAME.search(a["name"])]
+        card_ids = {a["id"] for a in cards}
+        for card in cards:
+            pid = owner(card)
+            mains = [
+                a for a in accounts
+                if a["id"] not in card_ids and a["kind"] == "private" and not _SAVINGS_NAME.search(a["name"])
+                and pid is not None and owner(a) == pid
+            ]
+            if len(mains) == 1:
+                c.execute("UPDATE accounts SET kind='credit', parent_id=? WHERE id=?", (mains[0]["id"], card["id"]))
 
     @property
     def _c(self) -> sqlite3.Connection:
@@ -419,9 +469,9 @@ class Storage:
                 items.append(item)
             transactions: list[dict] = []
             if with_transactions:
-                transactions = [
+                transactions = self._with_splits(
                     dict(r) for r in c.execute("SELECT * FROM transactions ORDER BY date, id")
-                ]
+                )
             return {
                 "categories": categories,
                 "persons": persons,
@@ -430,16 +480,29 @@ class Storage:
                 "transactions": transactions,
             }
 
+    def _with_splits(self, rows: Iterable[dict]) -> list[dict]:
+        """Aufgeteilte Buchungen bekommen ihre Teile als Liste 'splits' (fehlt bei allen anderen)."""
+        rows = list(rows)
+        splits: dict[int, list[dict]] = {}
+        for r in self._c.execute("SELECT * FROM transaction_splits ORDER BY tx_id, pos"):
+            splits.setdefault(r["tx_id"], []).append(
+                {k: r[k] for k in ("amount", "category_id", "item_id", "person_id", "note")}
+            )
+        for row in rows:
+            if row["id"] in splits:
+                row["splits"] = splits[row["id"]]
+        return rows
+
     def transactions(self, year: int, month: int | None = None) -> list[dict]:
         with self._lock:
             prefix = f"{year:04d}-" if month is None else f"{year:04d}-{month:02d}-"
-            return [
+            return self._with_splits(
                 dict(r)
                 for r in self._c.execute(
                     "SELECT * FROM transactions WHERE date LIKE ? ORDER BY date DESC, id DESC",
                     (prefix + "%",),
                 )
-            ]
+            )
 
     def item_transactions(self, item_id: int, year: int | None = None, limit: int = 300) -> dict:
         """Buchungen eines Postens (neueste zuerst) und offene Einzelausgaben seines Bereichs im Jahr."""
@@ -447,14 +510,20 @@ class Storage:
             item = self._c.execute("SELECT id, category_id, type FROM items WHERE id=?", (item_id,)).fetchone()
             if item is None:
                 raise ValidationError(f"Posten: unbekannte ID {item_id}")
-            booked = [dict(r) for r in self._c.execute(
-                "SELECT * FROM transactions WHERE item_id=? ORDER BY date DESC, id DESC LIMIT ?", (item_id, limit))]
+            def parts(where: str, params: tuple) -> list[dict]:
+                return expand_splits(self._with_splits(dict(r) for r in self._c.execute(
+                    f"SELECT * FROM transactions WHERE {where} ORDER BY date DESC, id DESC LIMIT ?", (*params, limit))))
+
+            booked = [t for t in parts(
+                "item_id=? OR id IN (SELECT tx_id FROM transaction_splits WHERE item_id=?)", (item_id, item_id)
+            ) if t["item_id"] == item_id]
             singles = []
             if item["category_id"] is not None and year:
-                singles = [dict(r) for r in self._c.execute(
-                    "SELECT * FROM transactions WHERE item_id IS NULL AND category_id=? AND type=? AND date LIKE ? "
-                    "ORDER BY date DESC, id DESC LIMIT ?",
-                    (item["category_id"], item["type"], f"{int(year):04d}-%", limit))]
+                # aufgeteilte Buchungen fehlen hier: ihre Teile werden im Buchungsfenster zugeordnet
+                singles = [t for t in parts(
+                    "item_id IS NULL AND category_id=? AND type=? AND date LIKE ? "
+                    "AND id NOT IN (SELECT tx_id FROM transaction_splits)",
+                    (item["category_id"], item["type"], f"{int(year):04d}-%"))]
             return {"booked": booked, "singles": singles}
 
     def search_transactions(self, query: str, limit: int = 200) -> list[dict]:
@@ -468,17 +537,20 @@ class Storage:
         if m:
             cents = int(m.group(1)) * 100 + int((m.group(2) or "0").ljust(2, "0"))
         with self._lock:
-            return [dict(r) for r in self._c.execute(
+            return self._with_splits(dict(r) for r in self._c.execute(
                 "SELECT t.* FROM transactions t LEFT JOIN items i ON i.id = t.item_id "
                 "WHERE t.note LIKE ? OR t.counterparty LIKE ? OR i.name LIKE ? OR t.amount = ? "
+                "OR t.id IN (SELECT s.tx_id FROM transaction_splits s LEFT JOIN items si ON si.id = s.item_id "
+                "WHERE s.note LIKE ? OR si.name LIKE ? OR s.amount = ?) "
                 "ORDER BY t.date DESC, t.id DESC LIMIT ?",
-                (like, like, like, cents if cents is not None else -1, limit),
-            )]
+                (like, like, like, cents if cents is not None else -1,
+                 like, like, cents if cents is not None else -1, limit),
+            ))
 
     def transaction(self, tx_id: int) -> dict | None:
         with self._lock:
             row = self._c.execute("SELECT * FROM transactions WHERE id=?", (tx_id,)).fetchone()
-            return dict(row) if row else None
+            return self._with_splits([dict(row)])[0] if row else None
 
     def usage_since(self, since_date: str) -> tuple[dict[int, int], dict[int, int]]:
         """Count expenses per item and per category since *since_date* (YYYY-MM-DD)."""
@@ -529,8 +601,9 @@ class Storage:
         with self._lock:
             used = self._c.execute(
                 "SELECT (SELECT COUNT(*) FROM items WHERE category_id=?) + "
-                "(SELECT COUNT(*) FROM transactions WHERE category_id=?)",
-                (cat_id, cat_id),
+                "(SELECT COUNT(*) FROM transactions WHERE category_id=?) + "
+                "(SELECT COUNT(*) FROM transaction_splits WHERE category_id=?)",
+                (cat_id, cat_id, cat_id),
             ).fetchone()[0]
             if used:
                 raise ValidationError(
@@ -574,11 +647,16 @@ class Storage:
         name = _str(data.get("name"), "Name", max_len=80)
         kind = data.get("kind", "shared")
         if kind not in ACCOUNT_KINDS:
-            raise ValidationError("Kontoart: gemeinsam, privat oder Bargeld")
+            raise ValidationError("Kontoart: gemeinsam, privat, Kreditkarte oder Bargeld")
         sort = _int(data.get("sort", 0), "Reihenfolge") or 0
         iban = normalize_iban(data.get("iban"))
         with self._lock:
             person_id = self._ref("persons", data.get("person_id"), "Inhaber")
+            parent_id = self._ref("accounts", data.get("parent_id"), "Abrechnungskonto") if kind == "credit" else None
+            if parent_id is not None:
+                parent = self._c.execute("SELECT kind FROM accounts WHERE id=?", (parent_id,)).fetchone()
+                if parent_id == data.get("id") or parent["kind"] in ("credit", "cash"):
+                    raise ValidationError("Abrechnungskonto: ein Girokonto wählen")
             if data.get("id"):
                 aid = self._ref("accounts", data["id"], "Konto")
                 self._c.execute(
@@ -590,6 +668,11 @@ class Storage:
                     "INSERT INTO accounts(name, kind, person_id, sort) VALUES (?, ?, ?, ?)",
                     (name, kind, person_id, sort),
                 ).lastrowid
+            if kind != "credit" or "parent_id" in data:
+                self._c.execute("UPDATE accounts SET parent_id=? WHERE id=?", (parent_id, aid))
+            if kind in ("credit", "cash"):
+                # Karten hängen an einem Girokonto, nicht an einer Karte oder am Bargeld
+                self._c.execute("UPDATE accounts SET parent_id=NULL WHERE parent_id=?", (aid,))
             if "iban" in data:
                 self._c.execute("UPDATE accounts SET iban=? WHERE id=?", (iban, aid))
             self._commit()
@@ -715,7 +798,10 @@ class Storage:
                     raise ValidationError("Umbuchungs-Posten bekommen keine Buchungen")
                 tx_type, category_id = item["type"], item["category_id"]
             count = 0
+            split_ids = {r[0] for r in self._c.execute("SELECT DISTINCT tx_id FROM transaction_splits")}
             for tx in [dict(r) for r in self._c.execute("SELECT * FROM transactions")]:
+                if tx["id"] in split_ids and "tax" not in target:
+                    continue  # von Hand aufgeteilt: bleibt
                 if tx_type and tx["type"] != tx_type:
                     continue
                 if match.get("account_id") is not None and tx["account_id"] != match["account_id"]:
@@ -728,7 +814,7 @@ class Storage:
                     continue
                 if note_re and not note_re.search(tx["note"] or ""):
                     continue
-                if item_id is not None or category_id is not None:
+                if (item_id is not None or category_id is not None) and tx["id"] not in split_ids:
                     self._c.execute(
                         "UPDATE transactions SET item_id=?, category_id=? WHERE id=?",
                         (item_id, category_id, tx["id"]),
@@ -835,6 +921,19 @@ class Storage:
                 if item["type"] == TYPE_TRANSFER or item["type"] != tx_type:
                     raise ValidationError("Ausgaben zählen auf Ausgaben-Posten, Einnahmen auf Einnahmen-Posten")
                 category_id = item["category_id"]
+            old = self.transaction(int(data["id"])) if data.get("id") else None
+            splits = None  # None = Aufteilung unverändert lassen
+            if data.get("splits"):
+                splits = self._check_splits(data["splits"], amount, tx_type)
+                # die Buchung selbst trägt die Zuordnung des größten Teils (Suche, Vorschläge beim Import)
+                main = max(splits, key=lambda p: abs(p["amount"]))
+                category_id, item_id = main["category_id"], main["item_id"]
+            elif "splits" in data:
+                splits = []
+            elif old and old.get("splits") and (amount, tx_type, category_id, item_id) != (
+                old["amount"], old["type"], old["category_id"], old["item_id"]
+            ):
+                raise ValidationError("Buchung ist aufgeteilt: Betrag und Zuordnung bitte im Fenster „Buchung“ ändern")
             if tx_type == TYPE_EXPENSE and category_id is None:
                 raise ValidationError("Bereich: bitte auswählen")
             values = (tx_date, amount, tx_type, category_id, item_id, person_id, account_id, note)
@@ -852,6 +951,14 @@ class Storage:
                     "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                     (*values, source, user, _now()),
                 ).lastrowid
+            if splits is not None:
+                self._c.execute("DELETE FROM transaction_splits WHERE tx_id=?", (tx_id,))
+                self._c.executemany(
+                    "INSERT INTO transaction_splits(tx_id, pos, amount, category_id, item_id, person_id, note) "
+                    "VALUES (?, ?, ?, ?, ?, ?, ?)",
+                    [(tx_id, pos, p["amount"], p["category_id"], p["item_id"], p["person_id"], p["note"])
+                     for pos, p in enumerate(splits)],
+                )
             # nur ändern, was mitgeschickt wurde (das Formular kennt nicht alle Felder)
             if "tax" in data:
                 self._c.execute("UPDATE transactions SET tax=? WHERE id=?", (_tax(data["tax"]), tx_id))
@@ -866,6 +973,37 @@ class Storage:
                 )
             self._commit()
             return int(tx_id)
+
+    def _check_splits(self, raw: Any, amount: int, tx_type: str) -> list[dict]:
+        """Teile einer Buchung prüfen: mindestens zwei, jeder mit Bereich, Summe = Betrag der Buchung."""
+        if tx_type != TYPE_EXPENSE:
+            raise ValidationError("Aufteilen geht nur bei Ausgaben")
+        if not isinstance(raw, list) or any(not isinstance(p, dict) for p in raw):
+            raise ValidationError("Teile: Liste erwartet")
+        if not 2 <= len(raw) <= MAX_SPLITS:
+            raise ValidationError(f"Aufteilen: 2 bis {MAX_SPLITS} Teile")
+        parts = []
+        for number, p in enumerate(raw, 1):
+            value = _cents(p.get("amount"), f"Teil {number}: Betrag")
+            if value == 0:
+                raise ValidationError(f"Teil {number}: Betrag fehlt")
+            category_id = self._ref("categories", p.get("category_id"), f"Teil {number}: Bereich")
+            item_id = self._ref("items", p.get("item_id"), f"Teil {number}: Posten")
+            if item_id is not None:
+                item = self._c.execute("SELECT type, category_id FROM items WHERE id=?", (item_id,)).fetchone()
+                if item["type"] != TYPE_EXPENSE:
+                    raise ValidationError(f"Teil {number}: Ausgaben zählen auf Ausgaben-Posten")
+                category_id = item["category_id"]
+            if category_id is None:
+                raise ValidationError(f"Teil {number}: Bereich auswählen")
+            parts.append({
+                "amount": value, "category_id": category_id, "item_id": item_id,
+                "person_id": self._ref("persons", p.get("person_id"), f"Teil {number}: Person"),
+                "note": _str(p.get("note"), f"Teil {number}: Notiz", required=False, max_len=200),
+            })
+        if sum(p["amount"] for p in parts) != amount:
+            raise ValidationError("Die Teile ergeben zusammen nicht den Betrag der Buchung")
+        return parts
 
     def delete_transaction(self, tx_id: int) -> None:
         with self._lock:
@@ -1194,7 +1332,7 @@ class Storage:
             for tx_id in tx_ids:
                 cur = self._c.execute(
                     "UPDATE transactions SET item_id=?, category_id=?, person_id=COALESCE(?, person_id) "
-                    "WHERE id=? AND type=?",
+                    "WHERE id=? AND type=? AND id NOT IN (SELECT tx_id FROM transaction_splits)",
                     (item_id, item["category_id"], item["person_id"], int(tx_id), item["type"]),
                 )
                 count += cur.rowcount
@@ -1228,7 +1366,9 @@ class Storage:
                     c.execute("UPDATE transactions SET note=? WHERE id=?", (note, tx_id))
                     item_id = self._ref("items", link.get("item_id"), "Posten")
                     category_id = self._ref("categories", link.get("category_id"), "Bereich")
-                    if item_id is not None:
+                    if c.execute("SELECT 1 FROM transaction_splits WHERE tx_id=?", (tx_id,)).fetchone():
+                        pass  # von Hand aufgeteilt: nur die Notiz
+                    elif item_id is not None:
                         row = c.execute("SELECT category_id FROM items WHERE id=?", (item_id,)).fetchone()
                         c.execute("UPDATE transactions SET item_id=?, category_id=? WHERE id=?",
                                   (item_id, row["category_id"], tx_id))
@@ -1294,8 +1434,12 @@ class Storage:
                     maps["person"][person["id"]] = self.save_person({**person, "id": None})
                 for acc in payload.get("accounts", []):
                     maps["account"][acc["id"]] = self.save_account(
-                        {**acc, "id": None, "person_id": maps["person"].get(acc.get("person_id"))}
+                        {**acc, "id": None, "parent_id": None, "person_id": maps["person"].get(acc.get("person_id"))}
                     )
+                for acc in payload.get("accounts", []):
+                    if acc.get("parent_id") in maps["account"]:
+                        c.execute("UPDATE accounts SET parent_id=? WHERE id=?",
+                                  (maps["account"][acc["parent_id"]], maps["account"][acc["id"]]))
                 for item in payload.get("items", []):
                     new_id = self.save_item(
                         {
@@ -1325,6 +1469,12 @@ class Storage:
                             "person_id": maps["person"].get(tx.get("person_id")),
                             "account_id": maps["account"].get(tx.get("account_id")),
                             "source": "import",
+                            "splits": [
+                                {**p, "category_id": maps["cat"].get(p.get("category_id")),
+                                 "item_id": maps["item"].get(p.get("item_id")),
+                                 "person_id": maps["person"].get(p.get("person_id"))}
+                                for p in tx.get("splits") or []
+                            ],
                         },
                         user=tx.get("created_by") or user,
                     )

@@ -164,6 +164,15 @@ Tabellen: `categories` (Bereiche), `persons`, `accounts`, `items` (Posten), `ite
 - Ausgaben: Suche über alle Monate, Zuordnung einer Buchung direkt in der Liste ändern.
 - Zählweisen heißen „gleichmäßig verteilt“ und „wann abgebucht“.
 
+## Stand 0.4.28 (Buchungen aufteilen, Kreditkarten beim Konto)
+
+- Schema 10: `transaction_splits` (Teile einer Buchung: Betrag, Bereich oder Posten, Person, Notiz) und `accounts.parent_id` (Kreditkarte → Konto, von dem sie abgebucht wird), neue Kontoart `credit`. Beides in Export/Import. Die Migration ordnet Konten mit Kartennamen dem einen Privatkonto ihres Inhabers zu; ist das nicht eindeutig, bleibt das Konto, wie es ist.
+- Aufteilen: 2 bis 30 Teile, Summe = Betrag, nur Ausgaben (auch Gutschriften). Die Buchung bleibt eine Zeile (Kontostand, Dubletten-Prüfung, Steuer), `analysis.expand_splits` zählt die Teile einzeln. Sammelzuordnung, Regeln und Amazon ändern eine aufgeteilte Buchung nicht; `save_transaction` ohne `splits` lehnt Änderungen an Betrag oder Zuordnung ab.
+- Befehle: `transaction` (eine Buchung roh, mit `splits`), `transactions` mit `parts: true` (Teile als eigene Zeilen mit gleicher `id`, `part`, `full_amount`, dazu `merchant`).
+- Kreditkarten: `merge_cards` rechnet Kartenumsätze beim Konto mit. Die Abrechnung (Bereich „Ausgleich eigener Konten“) fällt weg, soweit Kartenumsätze sie erklären; der Rest steht als „Karte ohne Umsätze“ im Geldfluss. `analyse()` liefert `account_parts` und in `accounts` die Karten mit `parent_id`.
+- Oberfläche: `txdialog.js` (Buchungsfenster, `store.openTx(id)`, auch im Kiosk), Geldfluss mit Aufschlüsselung nach Posten, Empfänger oder Konto, Karten eingerückt unter ihrem Konto (Übersicht, Kontofilter, Einstellungen).
+- Behoben: Im Geldfluss konnten ein Einnahmen-Posten und ein Bereich mit gleicher ID verwechselt werden.
+
 ## Stand 0.4.27 (Kontostand zum Stichtag)
 
 - Schema 9: `account_balances` (Konto, Stichtag, Stand in Cent; Stand am Ende des Tages, gleicher Tag ersetzt), in Export/Import.

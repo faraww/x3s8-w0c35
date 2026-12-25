@@ -24,6 +24,7 @@ export function createStore({ hass, kiosk }) {
     toast: null,
     focusCategory: null,
     itemFilter: null,
+    txOpen: null, // ID der Buchung im Buchungsfenster
     editor: null, // { item } für den Posten-Editor
     importOpen: false,
     settingsTab: "general", // general | tax
@@ -175,6 +176,16 @@ export function createStore({ hass, kiosk }) {
     const i = uncolored.findIndex((x) => x.id === id);
     return PERSON_PALETTE[(i < 0 ? list.length : i) % PERSON_PALETTE.length];
   };
+  // Kreditkarten hängen am Konto, von dem sie abgebucht werden
+  store.cardsOf = (id) => (store.data?.accounts || []).filter((a) => id != null && a.parent_id === id);
+  /** Konten in Reihenfolge, Karten direkt unter ihrem Konto: [{ ...konto, label }] für Auswahllisten. */
+  store.accountTree = () => (store.data?.accounts || []).filter((a) => a.parent_id == null).flatMap((a) => {
+    const cards = store.cardsOf(a.id);
+    return [{ ...a, label: cards.length ? `${a.name} (mit Karten)` : a.name }, ...cards.map((c) => ({ ...c, label: `\u2003${c.name}` }))];
+  });
+  /** Gehört das Konto zum Kontofilter (Konto selbst oder eine seiner Karten)? */
+  store.inAccount = (id, filter) => filter == null || id === filter || store.cardsOf(filter).some((c) => c.id === id);
+  store.openTx = (id) => { store.txOpen = id; };
   store.isCashAccount = (id) => !!store.data?.accounts.some((a) => a.id === id && a.kind === "cash");
   store.accountName = (id) => (id == null ? "–" : store.data?.accounts.find((a) => a.id === id)?.name || "?");
 

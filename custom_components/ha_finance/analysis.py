@@ -35,6 +35,81 @@ BASIS_ACTUAL = "actual"
 FAMILY = "family"  # Filterwert für "der Familie zugeordnet" (person_id None)
 
 
+def expand_splits(transactions: Iterable[dict]) -> list[dict]:
+    """Aufgeteilte Buchungen durch ihre Teile ersetzen (gleiche ID, eigener Betrag und Bereich).
+
+    Jeder Teil trägt 'part' (ab 1), 'parts' und den vollen Betrag 'full_amount'; Datum, Konto,
+    Gegenpartei und Steuer-Kennzeichen kommen von der Buchung.
+    """
+    out = []
+    for tx in transactions:
+        splits = tx.get("splits")
+        if not splits:
+            out.append(tx)
+            continue
+        base = {k: v for k, v in tx.items() if k != "splits"}
+        for number, p in enumerate(splits, 1):
+            out.append({
+                **base, "amount": p["amount"], "category_id": p["category_id"], "item_id": p["item_id"],
+                "person_id": p["person_id"], "note": p.get("note") or tx.get("note", ""), "part_note": p.get("note") or "",
+                "part": number, "parts": len(splits), "full_amount": tx["amount"],
+            })
+    return out
+
+
+def cards_of(data: dict, account: Any) -> list:
+    """IDs der Kreditkarten, die zu einem Konto gehören."""
+    return [a["id"] for a in data.get("accounts", []) if account is not None and a.get("parent_id") == account]
+
+
+def merge_cards(data: dict) -> dict:
+    """Kreditkarten zu ihrem Girokonto schlagen: Kartenumsätze zählen als Ausgaben des Kontos.
+
+    Die Kartenabrechnung (Bereich "Ausgleich eigener Konten") auf dem Girokonto fällt dafür weg, soweit
+    erfasste Kartenumsätze sie erklären. Was darüber hinausgeht, bleibt als Abfluss stehen: So zählt
+    nichts doppelt, und fehlende Kartenumsätze bleiben sichtbar.
+    """
+    parent = {a["id"]: a["parent_id"] for a in data.get("accounts", []) if a.get("parent_id") is not None}
+    if not parent:
+        return data
+    mains = set(parent.values())
+    internal = internal_categories(data)
+    pool: dict[Any, float] = defaultdict(float)  # Kartenumsätze, die noch keine Abrechnung erklären
+    order = sorted(
+        enumerate(data.get("transactions", [])),
+        # am selben Tag erst die Kartenumsätze, dann die Abrechnung
+        key=lambda e: (e[1]["date"], e[1].get("account_id") not in parent, e[0]),
+    )
+    result: list[tuple[int, dict]] = []
+    for index, tx in order:
+        acc = tx.get("account_id")
+        settles = tx.get("category_id") in internal
+        incoming = tx.get("type", TYPE_EXPENSE) == TYPE_INCOME
+        if acc in parent:
+            if settles:
+                continue  # Gegenbuchung der Abrechnung auf der Karte
+            pool[parent[acc]] += -tx["amount"] if incoming else tx["amount"]
+            result.append((index, {**tx, "account_id": parent[acc], "card_id": acc}))
+        elif acc in mains and settles and not incoming:
+            covered = max(0.0, min(tx["amount"], pool[acc]))
+            pool[acc] -= covered
+            if tx["amount"] != covered:
+                result.append((index, {**tx, "amount": tx["amount"] - covered, "card_rest": True}))
+        else:
+            result.append((index, tx))
+
+    def item(row: dict) -> dict:
+        return {**row, **{
+            k: parent[row[k]] for k in ("account_id", "target_account_id") if row.get(k) in parent
+        }}
+
+    return {
+        **data,
+        "items": [item(i) for i in data.get("items", [])],
+        "transactions": [tx for _index, tx in sorted(result, key=lambda e: e[0])],
+    }
+
+
 def month_key(year: int, month: int) -> str:
     """Return 'YYYY-MM'."""
     return f"{year:04d}-{month:02d}"
@@ -111,6 +186,7 @@ def monthly_equivalent(item: dict, key: str) -> float:
     return amount_valid(item, key) * occurrences_per_year(item) / 12
 
 
+CARD_REST = "Karte ohne Umsätze"  # Teil der Abrechnung, den kein erfasster Kartenumsatz erklärt
 EXCLUDED_INTERNAL = 2  # Bereich = Ausgleich zwischen eigenen Konten (z. B. Kreditkartenabrechnung)
 
 
@@ -151,9 +227,14 @@ def collect_counts(data: dict) -> dict[int, dict[str, int]]:
     """Anzahl verknüpfter Buchungen je Posten und Monat."""
     item_by_id = {i["id"]: i for i in data.get("items", [])}
     result: dict[int, dict[str, int]] = defaultdict(lambda: defaultdict(int))
+    seen: set = set()
     for tx in data.get("transactions", []):
         item = item_by_id.get(tx.get("item_id"))
         if _links(tx, item):
+            if tx.get("part"):  # mehrere Teile einer Buchung auf demselben Posten: eine Abbuchung
+                if (tx["id"], item["id"]) in seen:
+                    continue
+                seen.add((tx["id"], item["id"]))
             result[item["id"]][tx["date"][:7]] += 1
     return {k: dict(v) for k, v in result.items()}
 
@@ -240,7 +321,7 @@ class _Context:
 def imported_months(data: dict) -> set:
     """(Konto, Monat) mit mindestens einer importierten Buchung."""
     return {
-        (tx.get("account_id"), tx["date"][:7])
+        (tx.get("card_id", tx.get("account_id")), tx["date"][:7])
         for tx in data.get("transactions", [])
         if tx.get("source") == "import"
     }
@@ -365,6 +446,8 @@ def _year_values(
                 "from": None if incoming else tx.get("account_id"), "to": tx.get("account_id") if incoming else None,
                 "months": [0.0] * 12, "total": 0.0,
             })
+            if tx.get("card_rest"):
+                row["label"] = CARD_REST
             row["months"][m - 1] += tx["amount"]
             row["total"] += tx["amount"]
             continue
@@ -568,6 +651,11 @@ def analyse(
     in the shape produced by storage.Storage.snapshot().
     """
     today = today or date.today()
+    own = data  # Karten als eigene Konten
+    merged = merge_cards(data)
+    cards = cards_of(data, account)
+    if cards:
+        data = merged
     values = _year_values(data, year, mode, today, person, account, basis)
     prev = _year_values(data, year - 1, mode, today, person, account, basis)
 
@@ -673,7 +761,18 @@ def analyse(
 
     account_names = {a["id"]: a for a in data.get("accounts", [])}
     accounts = []
-    for acc_id, sums in values["accounts"].items():
+    # Konten mit ihren Kreditkarten zusammengerechnet, dazu jede Karte einzeln (parent_id gesetzt)
+    account_sums = values["accounts"]
+    if merged is not own:
+        single = values["accounts"] if not cards else _year_values(own, year, mode, today, None, None, basis)["accounts"]
+        together = values["accounts"] if cards else _year_values(merged, year, mode, today, None, None, basis)["accounts"]
+        zero = {"income": 0.0, "transfers_in": 0.0, "transfers_out": 0.0, "expenses": 0.0}
+        card_ids = [a["id"] for a in own.get("accounts", []) if a.get("parent_id") is not None]
+        account_sums = {**{k: v for k, v in together.items() if k not in card_ids},
+                        **{a["parent_id"]: together.get(a["parent_id"], zero)
+                           for a in own.get("accounts", []) if a.get("parent_id") is not None},
+                        **{k: single.get(k, zero) for k in card_ids}}
+    for acc_id, sums in account_sums.items():
         acc = account_names.get(acc_id)
         monthly = {k: v / 12 for k, v in sums.items()}
         monthly["balance"] = (
@@ -687,6 +786,7 @@ def analyse(
                 "id": acc_id,
                 "name": acc["name"] if acc else "Ohne Konto",
                 "kind": acc.get("kind") if acc else None,
+                "parent_id": acc.get("parent_id") if acc else None,
                 "sort": acc.get("sort", 0) if acc else 999,
                 **monthly,
             }
@@ -742,11 +842,33 @@ def analyse(
         "upcoming": upcoming(data, today, person, account),
         "pace": pace(data, year, today, person, account),
         "accounts": accounts,
+        "account_parts": _account_parts(own, account, cards, year, mode, today, person, basis),
         "outside": values["outside"],
         "current_month": _current_month(data, year, today, months_total, person, account),
         "hints": _hints(data, year, today),
         "monthly_fixed": monthly_fixed(data, today),
     }
+
+
+def _account_parts(
+    data: dict, account: Any, cards: list, year: int, mode: str, today: date, person: Any, basis: str
+) -> list[dict]:
+    """Ausgaben je Konto hinter dem Kontofilter: das Girokonto selbst und jede seiner Karten."""
+    if not cards:
+        return []
+    names = {a["id"]: a.get("name", "") for a in data.get("accounts", [])}
+    parts = []
+    for acc in [account, *cards]:
+        values = _year_values(data, year, mode, today, person, acc, basis)
+        months = [0.0] * 12
+        for row in values["expense_items"].values():
+            for i, v in enumerate(row["months"]):
+                months[i] += v
+        for tx in values["singles"]:
+            if tx.get("type", TYPE_EXPENSE) != TYPE_INCOME:
+                months[tx["_month"] - 1] += tx["amount"]
+        parts.append({"id": acc, "name": names.get(acc, ""), "months": months, "total": sum(months)})
+    return parts
 
 
 def _person_rows(data: dict, values: dict, prev: dict) -> list[dict]:
@@ -1060,6 +1182,8 @@ def forecast(
 ) -> dict:
     """Prognose der nächsten Monate und je variablem Posten."""
     today = today or date.today()
+    if cards_of(data, account):
+        data = merge_cards(data)
     hidden = excluded_categories(data)
     items = [i for i in data.get("items", []) if i.get("category_id") not in hidden]
     item_by_id = {i["id"]: i for i in items}
@@ -1198,6 +1322,7 @@ def tax_review(data: dict, year: int, today: date | None = None) -> dict:
     values = _year_values(data, year, MODE_DUE, today)
     totals = {**values["expense_items"], **values["income_items"]}
     tx_count: dict[int, int] = defaultdict(int)
+    open_ids: set = set()
     open_tx, counts = [], {"relevant": 0, "not_relevant": 0, "open": 0}
     for tx in data.get("transactions", []):
         if not tx["date"].startswith(f"{year:04d}-"):
@@ -1208,8 +1333,10 @@ def tax_review(data: dict, year: int, today: date | None = None) -> dict:
         status = tax_status(tx, item)
         counts["open" if status is None else "relevant" if status else "not_relevant"] += 1
         # Buchungen eines ungeprüften Postens werden über den Posten entschieden
-        if status is None and item is None:
-            open_tx.append(tx)
+        if status is None and item is None and tx.get("id") not in open_ids:
+            # das Kennzeichen gilt für die ganze Buchung: aufgeteilte erscheinen einmal mit vollem Betrag
+            open_ids.add(tx.get("id"))
+            open_tx.append({**tx, "amount": tx.get("full_amount", tx["amount"])})
     open_items = []
     for item in data.get("items", []):
         if item.get("tax") is not None or item.get("type") == TYPE_TRANSFER:
