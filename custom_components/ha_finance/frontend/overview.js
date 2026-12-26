@@ -4,17 +4,16 @@ import { MonthChart } from "./chart.js";
 import { ForecastCard } from "./forecast.js";
 import { Donut } from "./donut.js";
 import { YearTable } from "./table.js";
-import { TxAssign } from "./assign.js";
 import { PersonCard } from "./persons.js";
 import { FlowCard } from "./flow.js";
 import { BalanceCard } from "./balance.js";
 import { SavingsCard } from "./savings.js";
 import { PaceChart } from "./pace.js";
 import { UpcomingCard } from "./upcoming.js";
-import { MONTHS, MONTHS_LONG, dateLabel, displayName, euro, euro0, percent, remember } from "./format.js";
+import { MONTHS, MONTHS_LONG, dateLabel, displayName, euro, euro0, percent, remember, txKey, txTitle as bookingTitle } from "./format.js";
 
 export const Overview = {
-  components: { MonthChart, ForecastCard, Donut, YearTable, TxAssign, PersonCard, FlowCard, BalanceCard, SavingsCard, PaceChart, UpcomingCard },
+  components: { MonthChart, ForecastCard, Donut, YearTable, PersonCard, FlowCard, BalanceCard, SavingsCard, PaceChart, UpcomingCard },
   props: { store: { type: Object, required: true } },
   setup(props) {
     const s = props.store;
@@ -113,7 +112,7 @@ export const Overview = {
       drillTx.value = [];
       if (drillMonth.value == null || !focus.value) return;
       try {
-        const rows = await s.call("transactions", { year: a.value.year, month: drillMonth.value });
+        const rows = await s.call("transactions", { year: a.value.year, month: drillMonth.value, parts: true });
         const cat = focus.value.id;
         drillTx.value = rows.filter((r) => focusItem.value === "single"
           ? r.item_id == null && r.category_id === cat && r.type === "expense"
@@ -183,7 +182,7 @@ export const Overview = {
       txLimit.value = 25;
       if (expanded.value == null || !a.value) return;
       try {
-        const rows = await s.call("transactions", { year: a.value.year, month: m.value || undefined });
+        const rows = await s.call("transactions", { year: a.value.year, month: m.value || undefined, parts: true });
         catTx.value = rows.filter((r) => r.category_id === expanded.value);
       } catch (err) {
         s.notify(err.message || "Fehler");
@@ -197,9 +196,9 @@ export const Overview = {
     });
     const shownSum = computed(() => shownTx.value.reduce((x, r) => x + (r.type === "income" ? -r.amount : r.amount), 0));
     const itemLabel = (id) => displayName(s.data?.items.find((i) => i.id === id)?.name || "");
-    const txTitle = (r) => r.note && !/^\d|Uhr|Einkauf|KAUFUMSATZ/.test(r.note) ? r.note : r.counterparty || r.note || itemLabel(r.item_id) || "Buchung";
+    const txTitle = (r) => bookingTitle(r, itemLabel(r.item_id));
     const txSub = (r) => [r.counterparty && r.counterparty !== txTitle(r) ? r.counterparty : "", r.item_id ? itemLabel(r.item_id) : "Einzelausgabe",
-      s.accountName(r.account_id)].filter(Boolean).join(" · ");
+      s.accountName(r.account_id), r.part ? `Teil von ${euro(r.full_amount)}` : ""].filter(Boolean).join(" · ");
     // monatliche Fixkosten nach Bereich
     const fixed = computed(() => a.value?.monthly_fixed || null);
     const fixedGroups = computed(() => {
@@ -269,11 +268,19 @@ export const Overview = {
       s.itemFilter = kind;
       s.view = "items";
     };
+    // Konten der Reihe nach, jede Kreditkarte direkt unter ihrem Konto
+    const accountRows = computed(() => {
+      const list = a.value?.accounts || [];
+      return list.filter((x) => x.parent_id == null).flatMap((x) => {
+        const cards = list.filter((c) => c.parent_id === x.id);
+        return x.id == null || !cards.length ? [x] : [{ ...x, cards: cards.length }, ...cards];
+      });
+    });
     const signed = (v) => `${v < 0 ? "−" : ""}${euro(Math.abs(v))}`;
 
     return {
       s, a, t, focus, stacks, forecast, categories, delta, totalDelta, prevLabel, openAccounts,
-      soFarLabel, txOrder, hidePanel, allCats, hiddenList, dueHints, fixed, fixedGroups, fixedOpen, m, periodLabel, monthKpi, itemsOf, singlesOf, shownTx, shownSum, txLimit, txTitle, txSub, openTx, pickMonth, expanded, toggle, openItem, showHint, focusItem, focusPart, pickItem, ring, ringSelect, ringBack, drillMonth, drillTx, drillSum, drillPlan, MONTHS, dateLabel, chartView, extra, cm, cmPct, openTax, MONTHS_LONG, euro, euro0, percent, displayName, signed,
+      soFarLabel, txOrder, hidePanel, allCats, hiddenList, dueHints, fixed, fixedGroups, fixedOpen, m, periodLabel, monthKpi, itemsOf, singlesOf, shownTx, shownSum, txLimit, txTitle, txSub, txKey, openTx, pickMonth, expanded, toggle, openItem, showHint, focusItem, focusPart, pickItem, ring, ringSelect, ringBack, drillMonth, drillTx, drillSum, drillPlan, MONTHS, dateLabel, chartView, extra, cm, cmPct, openTax, MONTHS_LONG, euro, euro0, percent, displayName, signed, accountRows,
     };
   },
   template: `
@@ -447,18 +454,18 @@ export const Overview = {
             <div class="cat-tx" :class="{ nested: focusItem != null }" :style="{ order: txOrder(c) }">
               <div class="cat-tx-head"><span>{{ focusPart ? 'Buchungen' : 'Alle Buchungen' }} {{ periodLabel }}<template v-if="focusPart"> · {{ focusPart.name }}</template><template v-else> <span class="muted">(Posten und Einzelausgaben – Aufschlüsselung der Summe oben)</span></template></span>
                 <span class="num">{{ shownTx.length }} · {{ euro(shownSum) }}</span></div>
-              <template v-for="r in shownTx.slice(0, txLimit)" :key="r.id">
-                <button class="cat-tx-row" :class="{ open: openTx === r.id }" @click="openTx = openTx === r.id ? null : r.id">
+              <template v-for="r in shownTx.slice(0, txLimit)" :key="txKey(r)">
+                <button class="cat-tx-row" :class="{ open: openTx === txKey(r) }" @click="openTx = openTx === txKey(r) ? null : txKey(r)">
                   <span class="muted">{{ dateLabel(r.date).slice(0, 6) }}</span>
                   <span class="tx-main"><span class="tx-title">{{ txTitle(r) }}</span><span class="tx-sub">{{ txSub(r) }}</span></span>
                   <span class="num strong" :class="{ income: r.amount < 0 || r.type === 'income' }">{{ euro(r.type === 'income' ? -r.amount : r.amount) }}</span>
-                  <ha-icon v-if="!s.kiosk" class="row-edit" icon="mdi:pencil-outline" title="Zuordnung ändern"></ha-icon>
+                  <ha-icon class="row-edit" icon="mdi:pencil-outline" title="Zuordnung ändern"></ha-icon>
                 </button>
-                <div v-if="openTx === r.id" class="cat-tx-detail muted small">
+                <div v-if="openTx === txKey(r)" class="cat-tx-detail muted small">
                   <div v-if="r.counterparty">Gegenpartei: {{ r.counterparty }}</div>
                   <div v-if="r.note">Verwendungszweck: {{ r.note }}</div>
                   <div>{{ dateLabel(r.date) }} · {{ s.accountName(r.account_id) }} · {{ s.personName(r.person_id) }}<template v-if="r.source === 'import'"> · aus Kontoimport</template></div>
-                  <TxAssign v-if="!s.kiosk" :store="s" :tx="r" @done="openTx = null" />
+                  <button class="btn small-btn tx-more" @click="s.openTx(r.id)"><ha-icon icon="mdi:pencil-outline"></ha-icon>Bearbeiten oder aufteilen</button>
                 </div>
               </template>
               <button v-if="shownTx.length > txLimit" class="btn text" @click="txLimit += 50">weitere {{ Math.min(50, shownTx.length - txLimit) }} von {{ shownTx.length - txLimit }} anzeigen</button>
@@ -471,17 +478,17 @@ export const Overview = {
       <div v-if="!m && drillMonth != null && focusPart" class="drill">
         <header><h3>{{ focusPart.name }} · {{ MONTHS_LONG[drillMonth - 1] }} {{ a.year }}</h3>
           <span class="muted">{{ drillTx.length }} Buchungen · {{ euro(drillSum) }}</span></header>
-        <template v-for="r in drillTx" :key="r.id">
-          <button class="cat-tx-row" :class="{ open: openTx === 'd' + r.id }" @click="openTx = openTx === 'd' + r.id ? null : 'd' + r.id">
+        <template v-for="r in drillTx" :key="txKey(r)">
+          <button class="cat-tx-row" :class="{ open: openTx === 'd' + txKey(r) }" @click="openTx = openTx === 'd' + txKey(r) ? null : 'd' + txKey(r)">
             <span class="muted">{{ dateLabel(r.date).slice(0, 6) }}</span>
             <span class="tx-main"><span class="tx-title">{{ txTitle(r) }}</span><span class="tx-sub">{{ txSub(r) }}</span></span>
             <span class="num strong">{{ euro(r.amount) }}</span>
-            <ha-icon v-if="!s.kiosk" class="row-edit" icon="mdi:pencil-outline" title="Zuordnung ändern"></ha-icon>
+            <ha-icon class="row-edit" icon="mdi:pencil-outline" title="Zuordnung ändern"></ha-icon>
           </button>
-          <div v-if="openTx === 'd' + r.id" class="cat-tx-detail muted small">
+          <div v-if="openTx === 'd' + txKey(r)" class="cat-tx-detail muted small">
             <div v-if="r.counterparty">Gegenpartei: {{ r.counterparty }}</div>
             <div v-if="r.note">Verwendungszweck: {{ r.note }}</div>
-            <TxAssign v-if="!s.kiosk" :store="s" :tx="r" @done="openTx = null" />
+            <button class="btn small-btn tx-more" @click="s.openTx(r.id)"><ha-icon icon="mdi:pencil-outline"></ha-icon>Bearbeiten oder aufteilen</button>
           </div>
         </template>
         <p v-if="!drillTx.length" class="muted small">Keine Buchung in diesem Monat. In der Auswertung steht der Plan- oder Prognosewert von {{ euro(drillPlan) }}.</p>
@@ -501,14 +508,15 @@ export const Overview = {
         <span class="muted">Ø pro Monat im Jahr {{ a.year }}</span>
       </header>
       <div v-if="openAccounts" class="acc-list">
-        <div v-for="acc in a.accounts" :key="String(acc.id)" class="acc-row">
-          <div class="acc-name">{{ acc.name }}</div>
+        <div v-for="acc in accountRows" :key="String(acc.id)" class="acc-row" :class="{ card: acc.parent_id != null }">
+          <div class="acc-name">{{ acc.name }}<span v-if="acc.cards" class="muted small"> mit {{ acc.cards === 1 ? 'Karte' : acc.cards + ' Karten' }}</span></div>
           <div class="acc-parts muted">
             <span v-if="acc.income">Einnahmen {{ euro0(acc.income) }}</span>
             <span v-if="acc.transfers_in - acc.transfers_out">Umbuchungen {{ acc.transfers_in - acc.transfers_out > 0 ? '+' : '−' }}{{ euro0(Math.abs(acc.transfers_in - acc.transfers_out)) }}</span>
             <span>Ausgaben {{ euro0(acc.expenses) }}</span>
           </div>
-          <div class="num strong acc-balance" :class="{ negative: acc.balance < -0.5 }">
+          <div v-if="acc.parent_id != null" class="num acc-balance muted small">{{ acc.expenses ? 'im Konto enthalten' : 'keine Umsätze erfasst' }}</div>
+          <div v-else class="num strong acc-balance" :class="{ negative: acc.balance < -0.5 }">
             <ha-icon v-if="acc.balance < -0.5" icon="mdi:alert-circle-outline"></ha-icon>{{ signed(acc.balance) }}
             <div class="muted small">{{ acc.balance < -0.5 ? 'fehlt je Monat' : 'bleibt je Monat' }}</div>
           </div>

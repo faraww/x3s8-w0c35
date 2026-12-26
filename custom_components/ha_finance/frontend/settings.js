@@ -176,13 +176,17 @@ export const SettingsView = {
 
     <section class="haf-card">
       <header><h2>Konten</h2></header>
-      <template v-for="a in s.data.accounts" :key="a.id">
-      <div class="set-row">
+      <template v-for="a in s.accountTree()" :key="a.id">
+      <div class="set-row account" :class="{ card: a.parent_id != null }">
         <input :value="a.name" @change="saveAccount({ ...a, name: $event.target.value })" aria-label="Name" />
         <select :value="a.kind" @change="saveAccount({ ...a, kind: $event.target.value })" aria-label="Art">
-          <option value="shared">gemeinsam</option><option value="private">privat</option><option value="cash">Bargeld</option>
+          <option value="shared">gemeinsam</option><option value="private">privat</option><option value="credit">Kreditkarte</option><option value="cash">Bargeld</option>
         </select>
-        <input class="iban-input" :value="a.iban || ''" placeholder="IBAN" @change="saveAccount({ ...a, iban: $event.target.value })" aria-label="IBAN" />
+        <select v-if="a.kind === 'credit'" :value="a.parent_id ?? ''" @change="saveAccount({ ...a, parent_id: $event.target.value ? Number($event.target.value) : null })" aria-label="Wird abgebucht von">
+          <option value="">– abgebucht von –</option>
+          <option v-for="x in s.data.accounts.filter((x) => x.kind === 'shared' || x.kind === 'private')" :key="x.id" :value="x.id">von {{ x.name }}</option>
+        </select>
+        <input v-else class="iban-input" :value="a.iban || ''" placeholder="IBAN" @change="saveAccount({ ...a, iban: $event.target.value })" aria-label="IBAN" />
         <select :value="a.person_id ?? ''" @change="saveAccount({ ...a, person_id: $event.target.value ? Number($event.target.value) : null })" aria-label="Inhaber">
           <option value="">– Inhaber –</option>
           <option v-for="p in s.data.persons" :key="p.id" :value="p.id">{{ p.name }}</option>
@@ -194,9 +198,11 @@ export const SettingsView = {
       </template>
       <form class="inline-form" @submit.prevent="addAccount">
         <input v-model="newAccount.name" placeholder="Neues Konto" />
-        <select v-model="newAccount.kind"><option value="shared">gemeinsam</option><option value="private">privat</option><option value="cash">Bargeld</option></select>
+        <select v-model="newAccount.kind"><option value="shared">gemeinsam</option><option value="private">privat</option><option value="credit">Kreditkarte</option><option value="cash">Bargeld</option></select>
         <button class="btn" type="submit">Anlegen</button>
       </form>
+      <p class="muted small">Kreditkarten stehen unter dem Konto, von dem sie abgebucht werden, und zählen beim Kontofilter mit. Die Kartenabrechnung zählt dann nur noch,
+        soweit ihre einzelnen Umsätze fehlen. Dazu gehört die Abrechnung in einen Bereich mit „Ausgleich eigener Konten“.</p>
     </section>
 
     <section class="haf-card">

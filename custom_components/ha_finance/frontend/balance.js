@@ -23,7 +23,7 @@ export const BalanceCard = {
     };
     watch(() => s.data, load, { immediate: true });
 
-    const accounts = computed(() => (s.data?.accounts || []).filter((a) => a.kind !== "cash" && (s.account == null || a.id === s.account)));
+    const accounts = computed(() => (s.data?.accounts || []).filter((a) => a.kind !== "cash" && s.inAccount(a.id, s.account)));
     const byAccount = computed(() => new Map((res.value?.accounts || []).map((r) => [r.account_id, r])));
     watch(accounts, (list) => {
       if (!list.some((a) => a.id === form.account_id)) form.account_id = list[0]?.id ?? null;

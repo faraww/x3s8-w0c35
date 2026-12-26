@@ -418,7 +418,7 @@ def test_migration_v2_to_v4_keeps_data(tmp_path):
         "ALTER TABLE transactions DROP COLUMN counterparty", "ALTER TABLE transactions DROP COLUMN import_key",
         "DROP TABLE import_keys", "ALTER TABLE accounts DROP COLUMN iban", "DROP TABLE import_rules",
         "ALTER TABLE categories DROP COLUMN excluded", "DROP TABLE import_runs", "ALTER TABLE items DROP COLUMN irregular",
-        "PRAGMA user_version = 2",
+        "ALTER TABLE accounts DROP COLUMN parent_id", "PRAGMA user_version = 2",
     ):
         conn.execute(stmt)
     conn.commit()
@@ -677,3 +677,146 @@ def test_ocr_rows_match_later_csv_within_days(core, storage):
     core.dispatch("import_transactions", {"rows": [csv2 | {"category_id": cat}], "dry_run": False}, TRUSTED)
     later = core.dispatch("import_transactions", {"rows": [csv2 | {"date": "2026-05-12", "counterparty": "B"}]}, TRUSTED)
     assert later["rows"][0]["status"] == "new"
+
+
+# ------------------------------------------------------- Buchung aufteilen
+def _split_setup(st: Storage):
+    food = st.save_category({"name": "Lebensmittel"})
+    home = st.save_category({"name": "Haushalt"})
+    kid = st.save_person({"name": "Kind"})
+    acc = st.save_account({"name": "Konto Alex", "kind": "private"})
+    item = st.save_item({"name": "Supermarkt", "kind": "variable", "category_id": food, "amount": 10000, "valid_from": "2026-01"})
+    tx = st.save_transaction({"date": "2026-03-05", "amount": 10000, "category_id": food, "account_id": acc,
+                              "counterparty": "VISA REWE MARKT 4711", "import_key": "k1"})
+    return food, home, kid, acc, item, tx
+
+
+def _split(st, tx, parts, **extra):
+    old = st.transaction(tx)
+    return st.save_transaction({**old, "splits": parts, **extra})
+
+
+def test_split_counts_parts_in_analysis(core):
+    st = core.storage
+    food, home, kid, acc, item, tx = _split_setup(st)
+    _split(st, tx, [{"amount": 7000, "item_id": item}, {"amount": 3500, "category_id": home, "person_id": kid, "note": "Putzmittel"},
+                    {"amount": -500, "category_id": home, "note": "Pfand"}])
+    a = core.dispatch("analysis", {"year": 2026, "basis": "actual"}, TRUSTED)
+    by = {c["id"]: c["total"] for c in a["categories"]}
+    assert (by[food], by[home]) == (7000, 3000)
+    assert a["totals"]["expenses_year"] == 10000
+    assert {p["id"]: p["total"] for p in a["persons"]}[kid] == 3500
+    parts = core.dispatch("transactions", {"year": 2026, "parts": True}, TRUSTED)
+    assert [p["amount"] for p in parts] == [7000, 3500, -500]
+    assert {p["id"] for p in parts} == {tx} and parts[0]["full_amount"] == 10000
+    assert parts[0]["merchant"] == "REWE MARKT"
+    raw = core.dispatch("transactions", {"year": 2026}, TRUSTED)
+    assert len(raw) == 1 and raw[0]["amount"] == 10000 and len(raw[0]["splits"]) == 3
+    assert [t["amount"] for t in st.item_transactions(item, 2026)["booked"]] == [7000]
+    assert [t["id"] for t in st.search_transactions("Putzmittel")] == [tx]
+    review = core.dispatch("tax_review", {"year": 2026}, TRUSTED)
+    assert [(t["id"], t["amount"]) for t in review["transactions"]] == [(tx, 10000)]
+
+
+def test_split_validation_and_protection(storage):
+    food, home, _kid, _acc, item, tx = _split_setup(storage)
+    for bad in (
+        [{"amount": 10000, "category_id": food}],
+        [{"amount": 7000, "category_id": food}, {"amount": 2000, "category_id": home}],
+        [{"amount": 7000, "category_id": food}, {"amount": 3000}],
+        [{"amount": 10000, "category_id": food}, {"amount": 0, "category_id": home}],
+    ):
+        with pytest.raises(ValidationError):
+            _split(storage, tx, bad)
+    assert "splits" not in storage.transaction(tx)
+    _split(storage, tx, [{"amount": 4000, "category_id": food}, {"amount": 6000, "category_id": home}])
+    row = storage.transaction(tx)
+    assert row["category_id"] == home and row["import_key"] == "k1"
+    row.pop("splits")
+    storage.save_transaction({**row, "note": "neu"})  # Notiz ändern lässt die Teile stehen
+    assert len(storage.transaction(tx)["splits"]) == 2
+    with pytest.raises(ValidationError):
+        storage.save_transaction({**row, "amount": 9000})
+    storage.bulk_assign({"counterparty": "REWE"}, {"item_id": item})
+    assert storage.transaction(tx)["item_id"] is None
+    with pytest.raises(ValidationError):
+        storage.delete_category(food)
+    _split(storage, tx, [], category_id=food)
+    assert "splits" not in storage.transaction(tx) and storage.transaction(tx)["category_id"] == food
+
+
+def test_split_and_cards_survive_export(storage):
+    food, home, _kid, acc, _item, tx = _split_setup(storage)
+    card = storage.save_account({"name": "Visa", "kind": "credit", "parent_id": acc})
+    _split(storage, tx, [{"amount": 4000, "category_id": food}, {"amount": 6000, "category_id": home}])
+    dump = storage.export_data()
+    other = Storage(":memory:")
+    other.open()
+    other.import_data(dump)
+    snap = other.snapshot()
+    assert [p["amount"] for p in snap["transactions"][0]["splits"]] == [4000, 6000]
+    names = {a["id"]: a["name"] for a in snap["accounts"]}
+    visa = next(a for a in snap["accounts"] if a["name"] == "Visa")
+    assert names[visa["parent_id"]] == "Konto Alex"
+    other.close()
+    with pytest.raises(ValidationError):
+        storage.save_account({"name": "Zweite", "kind": "credit", "parent_id": card})
+
+
+# ---------------------------------------------------- Kreditkarten am Konto
+def test_account_filter_includes_cards(core):
+    st = core.storage
+    food, home, _kid, acc, _item, tx = _split_setup(st)
+    st.delete_transaction(tx)
+    internal = st.save_category({"name": "Kreditkarten-Ausgleich", "excluded": 2})
+    card = st.save_account({"name": "Visa", "kind": "credit", "parent_id": acc})
+    add = lambda day, amount, cat, account, kind="expense": st.save_transaction(  # noqa: E731
+        {"date": day, "amount": amount, "category_id": cat, "account_id": account, "type": kind})
+    st.save_transaction({"date": "2026-02-01", "amount": 200000, "type": "income", "account_id": acc})
+    add("2026-02-03", 5000, food, acc)
+    add("2026-02-10", 30000, food, card)
+    add("2026-02-20", 10000, home, card)
+    add("2026-03-01", 60000, internal, acc)  # Abrechnung: 20000 ohne Einzelumsatz
+    add("2026-03-01", 60000, internal, card, "income")
+
+    main = core.dispatch("analysis", {"year": 2026, "basis": "actual", "account": acc}, TRUSTED)
+    assert main["totals"]["expenses_year"] == 45000
+    assert [(t["label"], t["total"]) for t in main["transfers"]] == [("Karte ohne Umsätze", 20000)]
+    assert main["totals"]["balance_year"] == 200000 - 5000 - 60000  # wie auf dem Kontoauszug
+    assert [(p["name"], p["total"]) for p in main["account_parts"]] == [("Konto Alex", 5000), ("Visa", 40000)]
+
+    only = core.dispatch("analysis", {"year": 2026, "basis": "actual", "account": card}, TRUSTED)
+    assert only["totals"]["expenses_year"] == 40000
+    every = core.dispatch("analysis", {"year": 2026, "basis": "actual"}, TRUSTED)
+    assert every["totals"]["expenses_year"] == 45000 and every["account_parts"] == []
+    for res in (main, every):
+        rows = {a["name"]: a for a in res["accounts"]}
+        assert rows["Visa"]["parent_id"] == acc
+        assert round(rows["Visa"]["expenses"] * 12) == 40000
+        assert round(rows["Konto Alex"]["expenses"] * 12) == 45000
+        assert round(rows["Konto Alex"]["balance"] * 12) == 135000
+
+
+def test_migration_puts_named_cards_under_owner(tmp_path):
+    path = tmp_path / "alt.db"
+    st = Storage(path)
+    st.open()
+    alex, miri = (st.save_person({"name": n}) for n in ("Alex", "Miri"))
+    st.save_account({"name": "Gemeinschaftskonto", "kind": "shared"})
+    a = st.save_account({"name": "Konto Alex", "kind": "private", "person_id": alex})
+    m = st.save_account({"name": "Konto Miri", "kind": "private"})
+    st.save_account({"name": "ING Sparkonto", "kind": "private", "person_id": alex})
+    st.save_account({"name": "Amazon Visa", "kind": "private", "person_id": alex})
+    st.save_account({"name": "Bank Norwegian Miri", "kind": "private"})
+    st.save_account({"name": "Mastercard", "kind": "private"})
+    st._c.execute("ALTER TABLE accounts DROP COLUMN parent_id")
+    st._c.execute("DROP TABLE transaction_splits")
+    st._c.execute("PRAGMA user_version = 9")
+    st._c.commit()
+    st.close()
+    st = Storage(path)
+    st.open()
+    rows = {r["name"]: (r["kind"], r["parent_id"]) for r in st.snapshot()["accounts"]}
+    st.close()
+    assert miri and rows["Amazon Visa"] == ("credit", a) and rows["Bank Norwegian Miri"] == ("credit", m)
+    assert rows["Mastercard"] == ("private", None) and rows["ING Sparkonto"] == ("private", None)

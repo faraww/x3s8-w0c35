@@ -101,6 +101,16 @@ export function dateLabel(iso) {
   return `${d}.${m}.${y}`;
 }
 
+/** Überschrift einer Buchung: sprechende Notiz, sonst Gegenpartei (Kartentexte und Nummern sagen nichts). */
+export function txTitle(r, fallback = "") {
+  return r.note && !/^\d|Uhr|Einkauf|KAUFUMSATZ/.test(r.note) ? r.note : r.counterparty || r.note || fallback || "Buchung";
+}
+
+/** Eindeutiger Schlüssel einer Buchung bzw. eines Teils in Listen. */
+export function txKey(r) {
+  return r.part ? `${r.id}.${r.part}` : r.id;
+}
+
 export function intervalLabel(item) {
   const found = INTERVALS.find((i) => i.value === item.interval);
   let text = found ? found.label : `alle ${item.interval} Monate`;

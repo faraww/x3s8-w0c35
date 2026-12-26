@@ -1,6 +1,6 @@
 // Geldfluss: Einnahmen -> Fixkosten / Variabel / Übrig -> Bereiche (Sankey-Bild, Jahr oder gewählter Monat).
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "./vendor/vue.esm-browser.prod.js";
-import { MONTHS, MONTHS_LONG, dateLabel, euro, euro0, percent } from "./format.js";
+import { MONTHS, MONTHS_LONG, dateLabel, displayName, euro, euro0, percent, remember, txKey, txTitle as bookingTitle } from "./format.js";
 
 const NODE_W = 10;
 const GAP = 8; // Abstand zwischen Knoten einer Spalte
@@ -45,6 +45,8 @@ export const FlowCard = {
     onBeforeUnmount(() => observer && observer.disconnect());
     const pick = (months, total) => (m.value ? months[m.value - 1] || 0 : total);
 
+    // Posten und Bereiche zählen getrennt: ohne Vorsatz träfe die ID eines Gehalts auch einen Bereich
+    const incomeId = (id) => (id === "other" ? id : `in-${id}`);
     const model = computed(() => {
       if (!a.value) return null;
       // Bereiche mit fix/variabel-Anteil im Zeitraum
@@ -82,7 +84,7 @@ export const FlowCard = {
         return [...out.values()];
       };
       const sources = fold([
-        ...(a.value.incomes || []).map((r) => ({ id: r.id, name: r.name, value: pick(r.months, r.total) })),
+        ...(a.value.incomes || []).map((r) => ({ id: incomeId(r.id), name: r.name, value: pick(r.months, r.total) })),
         ...group(tin, "from", "tin"),
         ...outside.filter((c) => c.net < 0).map((c) => ({ id: c.id, name: `aus ${c.name}`, value: -c.net })),
       ], MAX_SOURCES, "Weitere", null);
@@ -274,20 +276,25 @@ export const FlowCard = {
     // Buchungen hinter der Auswahl (zum Ausklappen unter dem Bild). Ein Strom zeigt die Buchungen seines Ziels
     // (rechte Seite, bei Bereichen nur fix bzw. variabel) bzw. seiner Quelle (linke Seite).
     const txOpen = ref(false);
+    let txStamp = 0;
     const txLimit = ref(30);
-    const openTx = ref(null);
     const txCache = ref({ key: null, rows: null, loading: false, error: null });
-    watch(() => s.analysis, () => { txCache.value = { key: null, rows: null, loading: false, error: null }; });
-    watch(sel, () => { txLimit.value = 30; openTx.value = null; });
+    // nach dem Speichern oder Filterwechsel neu laden; die alte Liste bleibt so lange stehen
+    watch(() => s.analysis, () => {
+      txCache.value = { ...txCache.value, key: null, loading: false };
+      if (sel.value && txOpen.value) loadTx();
+    });
+    watch(sel, () => { txLimit.value = 30; group.value = null; });
     const loadTx = async () => {
       const key = String(a.value?.year);
       if (txCache.value.key === key && (txCache.value.rows || txCache.value.loading)) return;
-      txCache.value = { key, rows: null, loading: true, error: null };
+      const stamp = (txStamp += 1); // nur die jüngste Anfrage zählt
+      txCache.value = { key, stamp, year: key, rows: txCache.value.year === key ? txCache.value.rows : null, loading: true, error: null };
       try {
-        const rows = await s.call("transactions", { year: a.value.year });
-        if (txCache.value.key === key) txCache.value = { key, rows, loading: false, error: null };
+        const rows = await s.call("transactions", { year: a.value.year, parts: true });
+        if (txCache.value.stamp === stamp) txCache.value = { key, year: key, rows, loading: false, error: null };
       } catch (err) {
-        txCache.value = { key, rows: null, loading: false, error: String(err?.message || err) };
+        if (txCache.value.stamp === stamp) txCache.value = { key: null, rows: null, loading: false, error: String(err?.message || err) };
       }
     };
     const toggleTx = () => { txOpen.value = !txOpen.value; if (txOpen.value) loadTx(); };
@@ -333,11 +340,11 @@ export const FlowCard = {
       const hideCats = new Set(s.hideCats || []);
       const hideItems = new Set(s.hideItems || []);
       const ids = (nid) => [...md.left, ...md.right].find((n) => n.id === nid)?.ids || [nid];
-      const incomeIds = new Set((a.value.incomes || []).map((r) => r.id));
+      const incomeIds = new Set((a.value.incomes || []).map((r) => incomeId(r.id)));
       const catIds = new Set((a.value.categories || []).map((c) => c.id));
       const matchers = [];
       const add = (nid) => {
-        if (incomeIds.has(nid) && nid !== "other") matchers.push((x) => x.type === "income" && x.item_id === nid);
+        if (incomeIds.has(nid) && nid !== "other") matchers.push((x) => x.type === "income" && incomeId(x.item_id) === nid);
         else if (nid === "other") matchers.push((x) => x.type === "income" && !(items.get(x.item_id)?.type === "income") && !excluded.has(x.category_id));
         else if (typeof nid === "number" && catIds.has(nid)) {
           matchers.push((x) => {
@@ -358,7 +365,7 @@ export const FlowCard = {
       const personOf = (x) => (x.item_id && items.has(x.item_id) ? items.get(x.item_id).person_id : x.person_id);
       const rows = txCache.value.rows.filter((x) => {
         if (m.value && Number(x.date.slice(5, 7)) !== m.value) return false;
-        if (s.account != null && x.account_id !== s.account) return false;
+        if (s.account != null && !s.inAccount(x.account_id, s.account)) return false;
         if (s.person != null) {
           const p = personOf(x);
           if (s.person === "family" ? p != null : p !== s.person) return false;
@@ -366,23 +373,65 @@ export const FlowCard = {
         if (hideCats.has(x.category_id) || hideItems.has(x.item_id)) return false;
         return matchers.some((f) => f(x));
       });
-      return { rows };
+      const cardNote = tr && s.cardsOf(s.account).length
+        ? "Gezeigt sind die ganzen Kartenabrechnungen. Im Bild steht nur der Teil, zu dem keine Kartenumsätze erfasst sind. Fehlende Umsätze kannst du unter Ausgaben importieren." : "";
+      return { rows, hint: cardNote };
     });
+    // Aufschlüsselung der Auswahl: wohin genau (Posten, Empfänger, Konto bzw. Karte); Antippen filtert die Liste
+    const groupBy = remember("haf-flow-group", "item"); // item | merchant | account
+    const group = ref(null);
+    const GROUPS = { item: "Posten", merchant: "Empfänger", account: "Konto" };
+    const groupKey = (r) => {
+      if (groupBy.value === "account") return String(r.account_id);
+      if (groupBy.value === "merchant") return (r.merchant || r.counterparty || "").toLowerCase() || "-";
+      return r.item_id ? `i${r.item_id}` : `c${r.category_id}`;
+    };
+    const groupName = (r) => {
+      if (groupBy.value === "account") return r.account_id == null ? "Ohne Konto" : s.accountName(r.account_id);
+      if (groupBy.value === "merchant") return r.merchant || r.counterparty || "Ohne Empfänger";
+      return r.item_id ? displayName(itemLabel(r.item_id)) : `${s.category(r.category_id)?.name || "Ohne Bereich"} (Einzelausgaben)`;
+    };
+    const breakdown = computed(() => {
+      const b = bookings.value;
+      if (!b?.rows?.length || b.plan) return null;
+      const map = new Map();
+      for (const r of b.rows) {
+        const k = groupKey(r);
+        const g = map.get(k) || { key: k, name: groupName(r), value: 0, count: 0, color: s.category(r.category_id)?.color || "var(--haf-neutral)" };
+        g.value += r.amount;
+        g.count += 1;
+        map.set(k, g);
+      }
+      const list = [...map.values()].sort((x, y) => y.value - x.value);
+      const max = Math.max(1, ...list.map((g) => Math.abs(g.value)));
+      return list.map((g) => ({ ...g, width: `${(100 * Math.abs(g.value)) / max}%`, share: bookingSum.value > 0 && g.value > 0 ? percent(g.value / bookingSum.value) : "" }));
+    });
+    const allGroups = ref(false);
+    watch(groupBy, () => { group.value = null; allGroups.value = false; });
+    watch(breakdown, (list) => { if (group.value && !(list || []).some((g) => g.key === group.value)) group.value = null; });
+    const shownRows = computed(() => (bookings.value?.rows || []).filter((r) => !group.value || groupKey(r) === group.value));
+    // Kontofilter mit Karten: Ausgaben je Konto und Karte unter der Überschrift
+    const accountParts = computed(() => (a.value?.account_parts || []).map((p) => ({ ...p, value: pick(p.months, p.total) })));
     const bookingSum = computed(() => (bookings.value?.rows || []).reduce((x, r) => x + r.amount, 0));
     const itemLabel = (id) => (s.data?.items || []).find((i) => i.id === id)?.name || "";
-    const txTitle = (r) => r.title || (r.note && !/^\d|Uhr|Einkauf|KAUFUMSATZ/.test(r.note) ? r.note : r.counterparty || r.note || itemLabel(r.item_id) || "Buchung");
+    const txTitle = (r) => r.title || bookingTitle(r, itemLabel(r.item_id));
     const txSub = (r) => r.plan ? "Umbuchung (Plan bzw. nachgetragen)" : [r.counterparty && r.counterparty !== txTitle(r) ? r.counterparty : "",
-      r.item_id ? itemLabel(r.item_id) : s.category(r.category_id)?.name || "Einzelbuchung", s.accountName(r.account_id)].filter(Boolean).join(" · ");
+      r.item_id ? itemLabel(r.item_id) : s.category(r.category_id)?.name || "Einzelbuchung", s.accountName(r.account_id),
+      r.part ? `Teil von ${euro(r.full_amount)}` : ""].filter(Boolean).join(" · ");
     return { s, box, a, m, model, layout, sel, choose, trace, nodeDim, rLabel, nodeName, periodLabel, share, euro0, euro, NODE_W,
-      MONTHS, txOpen, toggleTx, bookings, bookingSum, txLimit, openTx, txTitle, txSub, dateLabel, target };
+      MONTHS, txOpen, toggleTx, bookings, bookingSum, txLimit, txTitle, txSub, txKey, dateLabel, target,
+      groupBy, group, GROUPS, breakdown, allGroups, shownRows, accountParts };
   },
   template: `
   <section v-if="model" class="haf-card flow-card">
     <header><h2>Wohin das Geld geht <span class="muted count">{{ periodLabel }}</span></h2>
-      <span class="muted small">{{ s.account != null ? 'Zufluss' : 'Einnahmen' }} {{ euro0(model.income) }} · Ausgaben {{ euro0(model.expenses) }} ·
+      <span class="muted small">{{ s.account != null ? 'Zufluss' : 'Einnahmen' }} {{ euro0(model.income) }} · Ausgaben {{ euro0(model.expenses) }}
         <template v-if="model.onwardSum"> · weiter {{ euro0(model.onwardSum) }}</template> ·
         <b :class="model.rest < 0 ? 'negative' : 'income'">{{ model.rest < 0 ? 'Fehlbetrag' : 'übrig' }} {{ euro0(Math.abs(model.rest)) }}</b></span>
     </header>
+    <div v-if="accountParts.length" class="flow-accounts">
+      <button v-for="(p, i) in accountParts" :key="p.id" class="chip" @click="s.account = p.id" :disabled="i === 0" :title="i === 0 ? '' : 'nur diese Karte ansehen'">{{ i === 0 ? 'direkt vom Konto' : p.name }} <b>{{ euro0(p.value) }}</b></button>
+    </div>
     <div class="flow" ref="box">
       <svg v-if="layout" :viewBox="'0 0 ' + layout.W + ' ' + layout.H" :width="layout.W" :height="layout.H" role="img"
            aria-label="Geldfluss von den Einnahmen zu den Bereichen">
@@ -423,21 +472,25 @@ export const FlowCard = {
         <p v-else-if="bookings && bookings.loading" class="muted small">Buchungen werden geladen …</p>
         <p v-else-if="bookings && bookings.error" class="muted small">Buchungen konnten nicht geladen werden: {{ bookings.error }}</p>
         <template v-else-if="bookings && bookings.rows">
-          <p v-if="target && target.share" class="muted small">Der Strom ist der Anteil dieser Quelle, der hierher fließt. Gezeigt sind alle Buchungen der Quelle.</p>
-          <template v-for="r in bookings.rows.slice(0, txLimit)" :key="r.id">
-            <button class="cat-tx-row" :class="{ open: openTx === r.id }" @click="openTx = openTx === r.id ? null : r.id">
-              <span class="muted">{{ r.plan ? MONTHS[Number(r.date.slice(5, 7)) - 1] : dateLabel(r.date).slice(0, 6) }}</span>
-              <span class="tx-main"><span class="tx-title">{{ txTitle(r) }}</span><span class="tx-sub">{{ txSub(r) }}</span></span>
-              <span class="num strong" :class="{ income: r.type === 'income' || r.amount < 0 }">{{ euro(r.amount) }}</span>
-              <span></span>
+          <p v-if="bookings.hint" class="muted small">{{ bookings.hint }}</p>
+          <div v-if="breakdown" class="ft-groups">
+            <div class="row"><span class="muted small">Aufgeschlüsselt nach</span>
+              <div class="seg small"><button v-for="(label, k) in GROUPS" :key="k" :class="{ on: groupBy === k }" :aria-pressed="groupBy === k" @click="groupBy = k">{{ label }}</button></div></div>
+            <button v-for="g in breakdown.slice(0, allGroups ? 200 : 6)" :key="g.key" class="ft-group" :class="{ on: group === g.key, off: group && group !== g.key }" :aria-pressed="group === g.key" @click="group = group === g.key ? null : g.key; txLimit = 30">
+              <span class="ft-g-name">{{ g.name }} <span class="muted small">{{ g.count }}×</span></span>
+              <span class="num muted small">{{ g.share }}</span><span class="num strong">{{ euro(g.value) }}</span>
+              <span class="ft-g-bar"><span :style="{ width: g.width, background: g.color }"></span></span>
             </button>
-            <div v-if="openTx === r.id && !r.plan" class="cat-tx-detail muted small">
-              <div v-if="r.counterparty">Gegenpartei: {{ r.counterparty }}</div>
-              <div v-if="r.note">Verwendungszweck: {{ r.note }}</div>
-              <div>{{ dateLabel(r.date) }} · {{ s.accountName(r.account_id) }} · {{ s.personName(r.person_id) }}<template v-if="r.source === 'import'"> · aus Kontoimport</template></div>
-            </div>
-          </template>
-          <button v-if="bookings.rows.length > txLimit" class="btn text" @click="txLimit += 50">weitere {{ Math.min(50, bookings.rows.length - txLimit) }} von {{ bookings.rows.length - txLimit }} anzeigen</button>
+            <button v-if="breakdown.length > 6" class="btn text small-btn" @click="allGroups = !allGroups">{{ allGroups ? 'weniger anzeigen' : 'alle ' + breakdown.length + ' anzeigen' }}</button>
+          </div>
+          <p v-if="target && target.share" class="muted small">Der Strom ist der Anteil dieser Quelle, der hierher fließt. Gezeigt sind alle Buchungen der Quelle.</p>
+          <component :is="r.plan ? 'div' : 'button'" v-for="r in shownRows.slice(0, txLimit)" :key="txKey(r)" class="cat-tx-row" @click="r.plan || s.openTx(r.id)">
+            <span class="muted">{{ r.plan ? MONTHS[Number(r.date.slice(5, 7)) - 1] : dateLabel(r.date).slice(0, 6) }}</span>
+            <span class="tx-main"><span class="tx-title">{{ txTitle(r) }}</span><span class="tx-sub">{{ txSub(r) }}</span></span>
+            <span class="num strong" :class="{ income: r.type === 'income' || r.amount < 0 }">{{ euro(r.amount) }}</span>
+            <ha-icon v-if="!r.plan" class="row-edit" icon="mdi:pencil-outline" title="Bearbeiten oder aufteilen"></ha-icon><span v-else></span>
+          </component>
+          <button v-if="shownRows.length > txLimit" class="btn text" @click="txLimit += 50">weitere {{ Math.min(50, shownRows.length - txLimit) }} von {{ shownRows.length - txLimit }} anzeigen</button>
           <p v-if="!bookings.rows.length" class="muted small">Keine Buchungen {{ m ? 'in diesem Monat' : 'in diesem Jahr' }}. Der Wert stammt dann aus Plan oder Prognose.</p>
         </template>
       </div>

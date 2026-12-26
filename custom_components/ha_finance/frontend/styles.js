@@ -436,6 +436,43 @@ button.cat-tx-row:hover .row-edit, button.tx-row:hover .row-edit, .open .row-edi
 .flow .f-val { fill: var(--haf-text2); font-size: 11px; font-variant-numeric: tabular-nums; }
 .flow .f-mid { paint-order: stroke; stroke: var(--haf-card); stroke-width: 3px; stroke-linejoin: round; }
 .flow-hint { margin: 8px 0 0; }
+.flow-accounts { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 10px; }
+.flow-accounts .chip:disabled { cursor: default; color: var(--haf-text); }
+.ft-groups { display: flex; flex-direction: column; gap: 2px; margin: 6px 0 12px; }
+.ft-groups > .row { flex-wrap: wrap; margin-bottom: 4px; }
+.ft-group { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 2px 10px; align-items: baseline; width: 100%; padding: 6px 8px; border: 0; border-radius: 8px; background: none; text-align: left; cursor: pointer; }
+.ft-group:hover, .ft-group.on { background: var(--haf-hover); }
+.ft-group.off { opacity: .5; }
+.ft-g-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ft-g-bar { grid-column: 1 / -1; height: 6px; border-radius: 3px; background: var(--haf-hover); overflow: hidden; }
+.ft-g-bar span { display: block; height: 100%; border-radius: 3px; }
+/* Buchungsfenster */
+.txd form { display: flex; flex-direction: column; gap: 12px; }
+.txd h2 { overflow-wrap: anywhere; flex: 1; min-width: 0; }
+.txd > header { flex-wrap: nowrap; }
+.txd-top { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; }
+.txd-amount { font-size: 26px; font-weight: 600; }
+.txd .haf-form input, .txd .haf-form select { font-size: 15px; }
+.txd-mode { align-self: flex-start; }
+.txd-target { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.txd-target > select { width: 100%; }
+.txd-bar { display: flex; gap: 2px; height: 10px; border-radius: 5px; overflow: hidden; background: var(--haf-hover); }
+.txd-bar span { flex: 0 1 0; min-width: 0; }
+.txd-part { display: grid; grid-template-columns: minmax(0, 1fr) 110px 36px; gap: 6px 8px; align-items: start; padding: 10px 0 10px 12px; box-shadow: inset 4px 0 0 var(--cat); border-bottom: 1px solid var(--haf-divider); }
+.txd-part .amount { width: 100%; text-align: right; }
+.txd-rest { padding: 8px 10px; }
+.txd-part > select { grid-column: 2 / -1; grid-row: 2; }
+.txd-part .txd-note { grid-column: 1; grid-row: 2; }
+.tx-more { margin-top: 6px; color: var(--haf-text); }
+.tx-more ha-icon { --mdc-icon-size: 16px; }
+.acc-row.card { padding-left: 18px; border-top-style: dashed; }
+.acc-row.card .acc-name { font-weight: 400; }
+.set-row.card { padding-left: 18px; }
+/* schmal: Name und Löschen oben, Art, Konto und Inhaber darunter */
+.narrow .set-row.account { flex-wrap: wrap; }
+.narrow .set-row.account > input:first-child { flex: 1 1 calc(100% - 52px); }
+.narrow .set-row.account > .btn { order: 1; }
+.narrow .set-row.account > :not(:first-child):not(.btn) { order: 2; flex: 1 1 90px; min-width: 0; width: auto; }
 /* Sparquote */
 .sv-kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; margin-bottom: 8px; }
 .sv-kpis .kpi-value { font-size: 24px; }
@@ -512,7 +549,7 @@ button.cat-tx-row:hover .row-edit, button.tx-row:hover .row-edit, .open .row-edi
 .cat-tx.nested .cat-tx-head { color: var(--haf-text); }
 .cat-tx.nested button.cat-tx-row:hover, .cat-tx.nested button.cat-tx-row.open { background: var(--card-background-color, #fff); }
 .cat-tx-head { display: flex; justify-content: space-between; gap: 10px; color: var(--haf-text2); font-size: 12px; font-weight: 500; padding: 4px 0; }
-button.cat-tx-row { display: grid; grid-template-columns: 52px 1fr auto auto; gap: 10px; align-items: center; width: 100%; border: 0; border-top: 1px dashed var(--haf-divider); background: none; text-align: left; cursor: pointer; padding: 6px 0; }
+.cat-tx-row { display: grid; grid-template-columns: 52px 1fr auto auto; gap: 10px; align-items: center; width: 100%; border: 0; border-top: 1px dashed var(--haf-divider); background: none; text-align: left; cursor: pointer; padding: 6px 0; }
 button.cat-tx-row:hover, button.cat-tx-row.open { background: var(--haf-hover); }
 .cat-tx-detail { padding: 4px 0 8px 62px; overflow-wrap: anywhere; }
 .ring-col { display: flex; flex-direction: column; align-items: center; gap: 4px; }

@@ -8,6 +8,28 @@ const PALETTE = [
 ];
 const escapeRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
+/** Posten (mit Bereich) oder nur einen Bereich anlegen; liefert { item_id, category_id } zum Zuordnen. */
+export async function createTarget(s, form, tx) {
+  const newCategory = async () => {
+    const name = form.newCategory.trim();
+    if (!name) throw new Error("Name des Bereichs fehlt");
+    const n = (s.data?.categories || []).length;
+    return (await s.call("save_category", { name, color: PALETTE[n % PALETTE.length], icon: "mdi:tag-outline", sort: n })).id;
+  };
+  if (form.onlyCategory) return { item_id: null, category_id: await newCategory() };
+  const name = form.name.trim();
+  if (!name) throw new Error("Name des Postens fehlt");
+  const categoryId = form.category === "new" ? await newCategory() : Number(form.category) || null;
+  if (!categoryId) throw new Error("Bereich wählen");
+  // variabler Posten, erste Schätzung = dieser Betrag im Jahr; danach zählen die Buchungen
+  const itemId = (await s.call("save_item", {
+    name, type: tx.type, kind: "variable", category_id: categoryId, person_id: null,
+    account_id: tx.account_id, interval: 12, begin: tx.date.slice(0, 7),
+    amount: Math.abs(tx.amount), valid_from: tx.date.slice(0, 7), note: "angelegt aus Buchung",
+  })).id;
+  return { item_id: itemId, category_id: null };
+}
+
 export const TxAssign = {
   props: { store: { type: Object, required: true }, tx: { type: Object, required: true } },
   emits: ["done"],
@@ -113,23 +135,7 @@ export const TxAssign = {
       if (!name) return s.notify("Name des Postens fehlt");
       busy.value = true;
       try {
-        let categoryId = form.category === "new" ? null : Number(form.category) || null;
-        if (form.category === "new") {
-          const catName = form.newCategory.trim();
-          if (!catName) throw new Error("Name des Bereichs fehlt");
-          const n = (s.data?.categories || []).length;
-          categoryId = (await s.call("save_category", {
-            name: catName, color: PALETTE[n % PALETTE.length], icon: "mdi:tag-outline", sort: n,
-          })).id;
-        }
-        if (!categoryId) throw new Error("Bereich wählen");
-        const t = props.tx;
-        // variabler Posten, erste Schätzung = dieser Betrag im Jahr; danach zählen die Buchungen
-        const itemId = (await s.call("save_item", {
-          name, type: t.type, kind: "variable", category_id: categoryId, person_id: null,
-          account_id: t.account_id, interval: 12, begin: t.date.slice(0, 7),
-          amount: Math.abs(t.amount), valid_from: t.date.slice(0, 7), note: "angelegt aus Buchung",
-        })).id;
+        const itemId = (await createTarget(s, form, props.tx)).item_id;
         await assignOne(itemId, null);
         const n = await assignSame(itemId, null);
         await finish(`Posten „${name}“ angelegt${n > 1 ? ` – ${n} Buchungen zugeordnet` : ""}`);
