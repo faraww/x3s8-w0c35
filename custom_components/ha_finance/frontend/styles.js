@@ -629,11 +629,17 @@ button.tx-row.open { background: var(--haf-hover); }
 .imp-source { margin-bottom: 10px; display: flex; max-width: 100%; }
 .imp-source button { display: inline-flex; align-items: center; justify-content: center; gap: 6px; flex: 1 1 auto; min-width: 0; }
 @media (max-width: 520px) {
-  .imp-source button { padding-left: 6px; padding-right: 6px; }
+  .imp-source button { padding-left: 4px; padding-right: 4px; font-size: 13px; }
   .imp-source ha-icon { display: none; }
 }
 .imp-source ha-icon { --mdc-icon-size: 18px; }
 .imp-pick { display: inline-flex; align-items: center; gap: 6px; align-self: flex-start; }
+.imp-docs { display: flex; flex-direction: column; gap: 6px; max-height: 32vh; overflow-y: auto; }
+.imp-docs > * { flex-shrink: 0; }
+.imp-doc { display: flex; align-items: center; gap: 8px; width: 100%; text-align: left; }
+.imp-doc .ellipsis { flex: 1; min-width: 0; }
+.imp-doc.on { outline: 2px solid var(--primary-color); outline-offset: -2px; }
+.txd-doc { display: flex; align-items: center; gap: 6px; margin: 4px 0; overflow-wrap: anywhere; }
 .imp-pick.disabled { opacity: .5; pointer-events: none; }
 .imp-progress { display: flex; flex-direction: column; gap: 4px; margin: 8px 0; }
 .imp-progress .bar { height: 4px; border-radius: 2px; background: var(--haf-divider); overflow: hidden; }

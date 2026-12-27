@@ -19,7 +19,7 @@ from .analysis import (
     KIND_CASH, KIND_FIXED, KIND_VARIABLE, TYPE_EXPENSE, TYPE_INCOME, TYPE_TRANSFER, expand_splits,
 )
 
-SCHEMA_VERSION = 10
+SCHEMA_VERSION = 11
 EXPORT_FORMAT = "ha_finance"
 EXPORT_VERSION = 1
 TRANSFER_NOTE = "aus Kontoimport"
@@ -375,6 +375,15 @@ class Storage:
             conn.execute("ALTER TABLE accounts ADD COLUMN parent_id INTEGER REFERENCES accounts(id) ON DELETE SET NULL")
             self._guess_cards()
             conn.execute("PRAGMA user_version = 10")
+        if version < 11:
+            # Buchung <-> Dokument in Paperless-ngx (Kontoauszug, aus dem sie stammt)
+            conn.execute(
+                "CREATE TABLE IF NOT EXISTS document_links ("
+                "tx_id INTEGER NOT NULL REFERENCES transactions(id) ON DELETE CASCADE, "
+                "document_id INTEGER NOT NULL, title TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL, "
+                "PRIMARY KEY(tx_id, document_id))"
+            )
+            conn.execute("PRAGMA user_version = 11")
         conn.commit()
 
     def _guess_cards(self) -> None:
@@ -550,7 +559,13 @@ class Storage:
     def transaction(self, tx_id: int) -> dict | None:
         with self._lock:
             row = self._c.execute("SELECT * FROM transactions WHERE id=?", (tx_id,)).fetchone()
-            return self._with_splits([dict(row)])[0] if row else None
+            if row is None:
+                return None
+            tx = self._with_splits([dict(row)])[0]
+            tx["documents"] = [dict(r) for r in self._c.execute(
+                "SELECT document_id AS id, title FROM document_links WHERE tx_id=? ORDER BY document_id", (tx_id,)
+            )]
+            return tx
 
     def usage_since(self, since_date: str) -> tuple[dict[int, int], dict[int, int]]:
         """Count expenses per item and per category since *since_date* (YYYY-MM-DD)."""
@@ -1339,6 +1354,22 @@ class Storage:
             self._commit()
             return count
 
+    # ------------------------------------------------------- Paperless-ngx
+    def document_links(self) -> list[dict]:
+        with self._lock:
+            return [dict(r) for r in self._c.execute("SELECT * FROM document_links ORDER BY tx_id, document_id")]
+
+    def link_document(self, document_id: int, title: Any, tx_ids: list[int]) -> int:
+        """Ein Dokument an Buchungen hängen; vorhandene Verknüpfungen bleiben."""
+        with self._lock:
+            before = self._c.total_changes
+            self._c.executemany(
+                "INSERT OR IGNORE INTO document_links(tx_id, document_id, title, created_at) VALUES (?, ?, ?, ?)",
+                [(tx_id, document_id, str(title or "")[:200], _now()) for tx_id in tx_ids],
+            )
+            self._commit()
+            return self._c.total_changes - before
+
     # ---------------------------------------------------------- Amazon
     def amazon_links(self) -> list[dict]:
         with self._lock:
@@ -1404,6 +1435,7 @@ class Storage:
             "import_transfers": self.import_transfers(),
             "dismissed": self.dismissed(),
             "amazon_links": self.amazon_links(),
+            "document_links": self.document_links(),
             "account_balances": self.balances(),
         }
 
@@ -1423,7 +1455,7 @@ class Storage:
             self._batch = True
             try:
                 for table in (
-                    "account_balances", "amazon_links", "dismissed", "import_transfers", "import_rules", "import_keys", "transactions", "item_overrides", "item_amounts", "items",
+                    "account_balances", "document_links", "amazon_links", "dismissed", "import_transfers", "import_rules", "import_keys", "transactions", "item_overrides", "item_amounts", "items",
                     "accounts", "persons", "categories",
                 ):
                     c.execute(f"DELETE FROM {table}")
@@ -1505,6 +1537,11 @@ class Storage:
                         continue
                     c.execute("INSERT OR IGNORE INTO amazon_links(key, order_id, tx_id, created_at) VALUES (?, ?, ?, ?)",
                               (str(a["key"]), str(a.get("order_id") or ""), tx_map[a["tx_id"]], a.get("created_at") or _now()))
+                for d in payload.get("document_links", []):
+                    if tx_map.get(d.get("tx_id")) is None:
+                        continue
+                    c.execute("INSERT OR IGNORE INTO document_links(tx_id, document_id, title, created_at) VALUES (?, ?, ?, ?)",
+                              (tx_map[d["tx_id"]], int(d["document_id"]), str(d.get("title") or ""), d.get("created_at") or _now()))
                 for t in payload.get("import_transfers", []):
                     item_id = maps["item"].get(t.get("item_id"))
                     if item_id is None:

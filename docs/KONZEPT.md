@@ -164,6 +164,13 @@ Tabellen: `categories` (Bereiche), `persons`, `accounts`, `items` (Posten), `ite
 - Ausgaben: Suche über alle Monate, Zuordnung einer Buchung direkt in der Liste ändern.
 - Zählweisen heißen „gleichmäßig verteilt“ und „wann abgebucht“.
 
+## Stand 0.4.29 (Kontoauszüge aus Paperless-ngx)
+
+- `paperless.py`: nutzt Adresse und Zugang der HA-Integration `paperless_ngx` (nichts eigenes gespeichert, der Zugang erreicht nie den Browser). Befehle `paperless_info`, `paperless_documents`, `paperless_file`, `paperless_done`, alle nur entsperrt; Dateien nur für Dokumente mit dem Schlagwort „Finanzen: Import“, höchstens 15 MB, keine Weiterleitungen.
+- Panel: Quelle „Paperless“ im Import. Das PDF wird wie eine gewählte Datei im Browser gelesen (`readPdfs`), danach gilt der bekannte Ablauf mit Prüfung, Dubletten und Freigabe. Immer ein Auszug je Import.
+- `import_transactions` nimmt `document_id`/`document_title`; Tabelle `document_links` (Schema 11) verknüpft neue, verknüpfte und schon vorhandene Buchungen mit dem Dokument. Übersprungene Zeilen und Umbuchungen haben keine Buchung und damit keine Verknüpfung. In Export/Import enthalten, Link im Buchungsfenster.
+- Nach dem Import ersetzt „In Finanzen“ das Import-Schlagwort. Es bleibt stehen, wenn Zeilen ohne Datum oder Betrag übrig waren.
+
 ## Stand 0.4.28 (Buchungen aufteilen, Kreditkarten beim Konto)
 
 - Schema 10: `transaction_splits` (Teile einer Buchung: Betrag, Bereich oder Posten, Person, Notiz) und `accounts.parent_id` (Kreditkarte → Konto, von dem sie abgebucht wird), neue Kontoart `credit`. Beides in Export/Import. Die Migration ordnet Konten mit Kartennamen dem einen Privatkonto ihres Inhabers zu; ist das nicht eindeutig, bleibt das Konto, wie es ist.
