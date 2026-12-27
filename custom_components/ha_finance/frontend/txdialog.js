@@ -110,6 +110,7 @@ export const TxDialog = {
         const t = await s.call("transaction", { id: props.id });
         Object.assign(form, { target: code(t), person_id: t.person_id, note: t.note || "", tax: t.tax ?? null });
         tx.value = t;
+        if (t.documents?.length) loadPaperless();
         if (t.splits) {
           parts.value = t.splits.map((p) => newPart({ target: code(p), amount: plain(p.amount * sign.value), person_id: p.person_id, note: p.note }));
           mode.value = "split";
@@ -118,6 +119,15 @@ export const TxDialog = {
         error.value = err?.message || String(err);
       }
     });
+    // Kontoauszug in Paperless öffnen (Adresse aus der HA-Integration, Anmeldung in Paperless)
+    const paperlessUrl = ref("");
+    const docUrl = (d) => `${paperlessUrl.value}/documents/${d.id}/details`;
+    const loadPaperless = async () => {
+      try {
+        const { url } = await s.call("paperless_info");
+        if (/^https?:\/\//i.test(url || "")) paperlessUrl.value = url;
+      } catch (_e) { /* ohne Paperless: nur der Titel */ }
+    };
     const close = () => { s.txOpen = null; };
 
     const setMode = (value) => {
@@ -201,7 +211,7 @@ export const TxDialog = {
         busy.value = false;
       }
     };
-    return { s, tx, error, busy, mode, form, parts, sign, rest, bar, counterparty, close, setMode, amountOf, color, addPart, removePart, save, euro, dateLabel, txTitle };
+    return { s, tx, paperlessUrl, docUrl, error, busy, mode, form, parts, sign, rest, bar, counterparty, close, setMode, amountOf, color, addPart, removePart, save, euro, dateLabel, txTitle };
   },
   template: `
   <div class="haf-dialog-bg" @click.self="close" @keydown.esc="close">
@@ -214,6 +224,8 @@ export const TxDialog = {
       <form v-else @submit.prevent="save">
         <div class="txd-top"><span class="txd-amount num" :class="{ income: tx.type === 'income' || tx.amount < 0 }">{{ euro(tx.amount) }}</span>
           <span class="muted">{{ dateLabel(tx.date) }} · {{ s.accountName(tx.account_id) }}<template v-if="counterparty && counterparty !== txTitle(tx)"><br />{{ counterparty }}</template></span></div>
+        <p v-for="d in tx.documents" :key="d.id" class="small txd-doc"><ha-icon icon="mdi:file-pdf-box"></ha-icon>
+          <a v-if="paperlessUrl" :href="docUrl(d)" target="_blank" rel="noopener noreferrer">{{ d.title || 'Kontoauszug in Paperless' }}</a><span v-else>{{ d.title }}</span></p>
         <div v-if="tx.type === 'expense'" class="seg txd-mode">
           <button type="button" :class="{ on: mode === 'one' }" :aria-pressed="mode === 'one'" @click="setMode('one')">Eine Kategorie</button>
           <button type="button" :class="{ on: mode === 'split' }" :aria-pressed="mode === 'split'" @click="setMode('split')">Aufteilen</button>

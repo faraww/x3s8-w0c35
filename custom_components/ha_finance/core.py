@@ -393,11 +393,25 @@ class FinanceCore:
     def _import_transactions(self, data: dict, caller: Caller) -> dict:
         """Kontobuchungen mit Dubletten-Prüfung; ohne dry_run=false wird nichts geschrieben."""
         dry_run = data.get("dry_run") is not False
+        document_id = data.get("document_id")
+        if document_id is not None and (isinstance(document_id, bool) or not isinstance(document_id, int) or document_id < 1):
+            raise ValidationError("document_id: Zahl erwartet")
         result = self.storage.import_transactions(data.get("rows"), dry_run=dry_run, user=caller.name)
         if not dry_run and data.get("account_id") is not None:
             self.storage.log_import(
                 data.get("account_id"), data.get("file_name"), data.get("rows") or [], result["counts"], caller.name
             )
+        if not dry_run and document_id is not None:
+            # Kontoauszug aus Paperless: an neue, verknüpfte und schon vorhandene Buchungen hängen
+            tx_ids = []
+            for entry, row in zip(result["rows"], data["rows"], strict=True):
+                if entry["status"] == "duplicate":
+                    tx_ids.append((entry["existing"] or {}).get("id"))
+                elif entry.get("result") == "linked":
+                    tx_ids.append(int(row["link_id"]))
+                else:
+                    tx_ids.append(entry.get("id"))
+            self.storage.link_document(document_id, data.get("document_title"), [t for t in tx_ids if t is not None])
         if dry_run:
             rows = data.get("rows") or []
             proposals = matching.suggest(rows, self.storage.snapshot(), self.storage.rules())

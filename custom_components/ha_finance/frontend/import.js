@@ -1,6 +1,6 @@
-// Kontoauszug importieren: CSV-Datei oder Bildschirmfotos (Texterkennung auf dem Gerät) einlesen,
+// Kontoauszug importieren: CSV-Datei, PDF (auch aus Paperless) oder Bildschirmfotos (Texterkennung auf dem Gerät) einlesen,
 // Zuordnung prüfen und freigeben, dann übernehmen.
-import { computed, reactive, ref } from "./vendor/vue.esm-browser.prod.js";
+import { computed, onMounted, reactive, ref, watch } from "./vendor/vue.esm-browser.prod.js";
 import { decode, detect, parseCsv, preambleIbans, toBookings } from "./csv.js";
 import { dateLabel, displayName, euro, monthLabel, parseEuro, todayIso } from "./format.js";
 import { AmazonImport } from "./amazon.js";
@@ -23,8 +23,9 @@ export const ImportView = {
   setup(props, { emit }) {
     const s = props.store;
     const step = ref("file"); // file | review | done
-    const source = ref("csv"); // csv | pdf | photo | amazon (pdf und photo teilen die Liste der gelesenen Zeilen)
-    const photo = reactive({ busy: false, status: "", part: 0, shots: [], lines: [], error: "", supported: true });
+    const source = ref("csv"); // csv | pdf | paperless | photo | amazon (pdf, paperless und photo teilen die Liste der gelesenen Zeilen)
+    const photo = reactive({ busy: false, status: "", part: 0, shots: [], lines: [], error: "", supported: true, doc: null });
+    const paperless = reactive({ available: false, tag: "", docs: null, error: "", loading: false });
     const file = reactive({ name: "", rows: [], det: null, accountId: null, error: "" });
     const parsed = computed(() => (file.det ? toBookings(file.rows, file.det) : { bookings: [], dropped: 0 }));
     const range = computed(() => {
@@ -77,7 +78,9 @@ export const ImportView = {
     const pickPhotos = async (ev) => {
       const files = [...(ev.target.files || [])];
       ev.target.value = "";
-      if (!files.length) return;
+      if (files.length) await readFiles(files);
+    };
+    const readFiles = async (files) => {
       const pdf = files.filter((f) => f.type === "application/pdf" || /\.pdf$/i.test(f.name));
       const images = files.filter((f) => !pdf.includes(f));
       Object.assign(photo, { busy: true, status: pdf.length ? "PDF wird geöffnet …" : "Texterkennung wird geladen …", part: 0, error: "" });
@@ -126,8 +129,45 @@ export const ImportView = {
       counterparty: l.counterparty.trim().slice(0, 200), counterparty_iban: "", note: l.note.trim().slice(0, 300), origin: "ocr",
     })));
     const removeLine = (i) => photo.lines.splice(i, 1);
-    const clearPhotos = () => Object.assign(photo, { shots: [], lines: [], error: "" });
-    const bookings = computed(() => (source.value === "pdf" || source.value === "photo" ? photoBookings.value : parsed.value.bookings));
+    const clearPhotos = () => Object.assign(photo, { shots: [], lines: [], error: "", doc: null });
+
+    // Paperless: ein markierter Kontoauszug nach dem anderen, damit jede Buchung ihr Dokument kennt
+    onMounted(async () => {
+      try {
+        const info = await s.call("paperless_info");
+        Object.assign(paperless, { available: info.available, tag: info.tag });
+      } catch (_e) { /* ohne Paperless: Quelle bleibt ausgeblendet */ }
+    });
+    const loadDocs = async () => {
+      Object.assign(paperless, { loading: true, error: "" });
+      try {
+        paperless.docs = await s.call("paperless_documents");
+      } catch (err) {
+        paperless.docs = null;
+        paperless.error = err?.message || String(err);
+      } finally {
+        paperless.loading = false;
+      }
+    };
+    const pickDoc = async (doc) => {
+      clearPhotos();
+      Object.assign(photo, { busy: true, status: "PDF wird aus Paperless geladen …", part: 0 });
+      try {
+        const res = await s.call("paperless_file", { id: doc.id });
+        const bytes = Uint8Array.from(atob(res.content), (c) => c.charCodeAt(0));
+        photo.doc = { id: res.id, title: res.title };
+        await readFiles([new File([bytes], res.title.replace(/(\.pdf)?$/i, ".pdf"), { type: "application/pdf" })]);
+      } catch (err) {
+        photo.error = err?.message || String(err);
+      } finally {
+        photo.busy = false;
+      }
+    };
+    watch(source, (now) => {
+      if (now === "paperless" || photo.doc) clearPhotos();
+      if (now === "paperless") loadDocs();
+    });
+    const bookings = computed(() => (["pdf", "photo", "paperless"].includes(source.value) ? photoBookings.value : parsed.value.bookings));
     const shotWord = computed(() => {
       const n = photo.shots.length;
       const pdfs = photo.shots.filter((x) => x.pdf).length;
@@ -264,6 +304,28 @@ export const ImportView = {
     };
     const itemName = (id) => displayName(s.data?.items.find((i) => i.id === id)?.name || "");
 
+    // Schlagwort in Paperless umstellen; der Import selbst ist da schon gespeichert
+    const docNote = ref("");
+    const finishDoc = async () => {
+      const missing = photo.lines.length - bookings.value.length;
+      if (missing) {
+        docNote.value = `${missing} ${missing === 1 ? "Zeile war" : "Zeilen waren"} ohne Datum oder Betrag. Der Auszug bleibt in Paperless zum Import markiert.`;
+        return;
+      }
+      try {
+        await s.call("paperless_done", { id: photo.doc.id });
+        docNote.value = "In Paperless als „In Finanzen“ markiert.";
+      } catch (err) {
+        docNote.value = `Das Schlagwort in Paperless ließ sich nicht umstellen: ${err?.message || err}`;
+      }
+    };
+    const again = () => {
+      step.value = "file";
+      file.det = null;
+      clearPhotos();
+      if (source.value === "paperless") loadDocs();
+    };
+
     const run = async () => {
       busy.value = true;
       const rows = lines.value.map((l) => {
@@ -284,9 +346,11 @@ export const ImportView = {
       });
       try {
         const name = source.value !== "csv" ? (photo.shots.length === 1 ? photo.shots[0].name : `${photo.shots.some((x) => x.pdf) ? "PDF/Fotos" : "Bildschirmfotos"} (${photo.shots.length})`) : file.name;
-        result.value = await s.call("import_transactions", { rows, dry_run: false, account_id: file.accountId, file_name: name });
+        result.value = await s.call("import_transactions", { rows, dry_run: false, account_id: file.accountId, file_name: name,
+          ...(photo.doc ? { document_id: photo.doc.id, document_title: photo.doc.title } : {}) });
         summary.value = lines.value.map((l, i) => ({ ...l, result: result.value.rows[i]?.result || (l.status === "duplicate" ? "duplicate" : "") }));
         step.value = "done";
+        if (photo.doc) await finishDoc();
         await s.reload();
       } catch (err) {
         s.notify(err.message || "Import fehlgeschlagen");
@@ -299,7 +363,7 @@ export const ImportView = {
       s, step, file, parsed, range, pick, check, lines, shown, filter, counts, busy, result, run, onChoice, onRemember,
       itemsByCat, incomeItems, displayName, needsChoice, unsure, merchantOf, bulkCat, applyBulk, adoptPlan, label, itemName, STATUS,
       COLUMN_LABELS, euro, dateLabel, emit, source, photo, pickPhotos, removeLine, clearPhotos, photoOk, bookings, shotWord,
-      transferItems, transferLabel, summary, summaryShown, summaryFilter, assignment, parseEuro,
+      paperless, loadDocs, pickDoc, docNote, again, transferItems, transferLabel, summary, summaryShown, summaryFilter, assignment, parseEuro,
     };
   },
   template: `
@@ -314,6 +378,7 @@ export const ImportView = {
         <div class="seg imp-source">
           <button :class="{ on: source === 'csv' }" @click="source = 'csv'"><ha-icon icon="mdi:file-delimited-outline"></ha-icon>CSV</button>
           <button :class="{ on: source === 'pdf' }" @click="source = 'pdf'"><ha-icon icon="mdi:file-pdf-box"></ha-icon>PDF</button>
+          <button v-if="paperless.available" :class="{ on: source === 'paperless' }" @click="source = 'paperless'"><ha-icon icon="mdi:file-document-check-outline"></ha-icon>Paperless</button>
           <button :class="{ on: source === 'photo' }" @click="source = 'photo'"><ha-icon icon="mdi:cellphone-screenshot"></ha-icon>Fotos</button>
           <button :class="{ on: source === 'amazon' }" @click="source = 'amazon'"><ha-icon icon="mdi:package-variant-closed"></ha-icon>Amazon</button>
         </div>
@@ -321,6 +386,8 @@ export const ImportView = {
           nichts wird übernommen, bevor du die Zuordnung freigibst.</p>
         <p v-else-if="source === 'pdf'" class="muted small">Kontoauszug als PDF aus dem Online-Banking, gern mehrere. Eingescannte Seiten
           werden per Texterkennung gelesen; alles bleibt auf diesem Gerät. Stimmt die Summe nicht mit dem Kontostand überein, wird es gemeldet.</p>
+        <p v-else-if="source === 'paperless'" class="muted small">Kontoauszüge, die in Paperless das Schlagwort „{{ paperless.tag }}“ haben. Es wird
+          immer ein Auszug gelesen und mit seinen Buchungen verknüpft; nichts wird übernommen, bevor du die Zuordnung freigibst.</p>
         <AmazonImport v-if="source === 'amazon'" :store="s" @close="emit('close')"></AmazonImport>
         <p v-else-if="source === 'photo'" class="muted small">Bildschirmfotos der Umsatzliste aus der Banking-App, gern mehrere, auch überlappend. Der Text wird
           auf diesem Gerät gelesen, die Bilder verlassen es nicht. Prüfe die gelesenen Zeilen, bevor du weitergehst.</p>
@@ -330,6 +397,17 @@ export const ImportView = {
             <span class="btn file imp-pick" :class="{ disabled: photo.busy }"><ha-icon icon="mdi:file-pdf-box"></ha-icon>{{ photo.lines.length ? 'Weitere PDFs wählen' : 'PDF wählen' }}
               <input type="file" accept="application/pdf,.pdf" multiple @change="pickPhotos" :disabled="photo.busy" hidden /></span>
           </label>
+          <div v-else-if="source === 'paperless'" class="wide imp-docs">
+            <p v-if="paperless.loading" class="muted small">Liste wird geladen …</p>
+            <div v-else-if="paperless.error" class="error">{{ paperless.error }}</div>
+            <p v-else-if="paperless.docs && !paperless.docs.length" class="muted small">Kein Dokument ist zum Import markiert.</p>
+            <template v-else>
+              <button v-for="d in paperless.docs" :key="d.id" type="button" class="btn imp-doc" :class="{ on: photo.doc && photo.doc.id === d.id }"
+                :disabled="photo.busy" @click="pickDoc(d)"><ha-icon icon="mdi:file-pdf-box"></ha-icon><span class="ellipsis">{{ d.title }}</span>
+                <span class="muted small">{{ dateLabel(d.created) }}</span></button>
+            </template>
+            <button type="button" class="btn text small-btn" :disabled="paperless.loading || photo.busy" @click="loadDocs">Neu laden</button>
+          </div>
           <label v-else class="wide">Bilder
             <span class="btn file imp-pick" :class="{ disabled: photo.busy }"><ha-icon icon="mdi:image-plus-outline"></ha-icon>{{ photo.lines.length ? 'Weitere Bilder wählen' : 'Bilder wählen' }}
               <input type="file" accept="image/*" multiple @change="pickPhotos" :disabled="photo.busy" hidden /></span>
@@ -341,7 +419,7 @@ export const ImportView = {
             </select>
           </label>
         </div>
-        <template v-if="source === 'pdf' || source === 'photo'">
+        <template v-if="source === 'pdf' || source === 'photo' || source === 'paperless'">
           <div v-if="photo.busy" class="imp-progress"><span class="muted small">{{ photo.status }}</span>
             <span class="bar"><span :style="{ width: Math.round(photo.part * 100) + '%' }"></span></span></div>
           <div v-if="photo.error" class="error">{{ photo.error }}</div>
@@ -479,6 +557,7 @@ export const ImportView = {
       <template v-else>
         <p><ha-icon icon="mdi:check-circle-outline" class="ok"></ha-icon>
           {{ result.counts.imported }} übernommen<template v-if="result.counts.transfers">, {{ result.counts.transfers }} als Umbuchung</template><template v-if="result.counts.linked">, {{ result.counts.linked }} mit vorhandenen verknüpft</template><template v-if="result.counts.skipped">, {{ result.counts.skipped }} übersprungen</template><template v-if="result.counts.duplicate">, {{ result.counts.duplicate }} waren schon da</template>.</p>
+        <p v-if="docNote && photo.doc" class="muted small">{{ docNote }}</p>
         <div class="seg small imp-tools">
           <button :class="{ on: summaryFilter === 'all' }" @click="summaryFilter = 'all'">Alle</button>
           <button :class="{ on: summaryFilter === 'new' }" @click="summaryFilter = 'new'">Übernommen</button>
@@ -494,7 +573,7 @@ export const ImportView = {
           </div>
         </div>
         <p class="muted small">Zuordnungen lassen sich später unter Ausgaben ändern (Buchung antippen).</p>
-        <div class="row"><span class="spacer"></span><button class="btn" @click="step = 'file'; file.det = null; clearPhotos()">Weiterer Import</button><button class="btn primary" @click="emit('close')">Fertig</button></div>
+        <div class="row"><span class="spacer"></span><button class="btn" @click="again">Weiterer Import</button><button class="btn primary" @click="emit('close')">Fertig</button></div>
       </template>
     </div>
   </div>`,
